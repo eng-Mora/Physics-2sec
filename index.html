@@ -831,12 +831,16 @@ const AR_COLLATOR = new Intl.Collator('ar');
   String.prototype.localeCompare = function(b, loc, opts){ return (loc==='ar' && !opts) ? AR_COLLATOR.compare(this, b) : _lc.call(this, b, loc, opts); };
 })();
 /* أداء: تجميع إعادات الرسم اللي بتيجي من Firebase في رسمة واحدة */
-let _rt = 0, _lastRender = 0;
+let _rt = 0, _lastRender = 0, _hiddenDirty = false;
+/* على الموبايل (لمس) الفاصل بين رسمة والتانية أكبر، ولو الشاشة مقفولة/التطبيق في الخلفية مبنرسمش — بنرسم مرة واحدة أول ما ترجع */
+const _MIN_GAP = (()=>{ try{ return matchMedia('(pointer:coarse)').matches ? 300 : 120; }catch(e){ return 120; } })();
 function scheduleRender(){
   if(_rt) return;
-  const gap = performance.now() - _lastRender;   // أقصى رسمة واحدة كل ~120ms مهما وصلت تحديثات كتير
-  _rt = setTimeout(()=>{ _rt = 0; _lastRender = performance.now(); render(); }, gap >= 120 ? 30 : 120 - gap);
+  if(document.hidden){ _hiddenDirty = true; return; }
+  const gap = performance.now() - _lastRender;   // أقصى رسمة واحدة كل ~120ms (300ms على الموبايل) مهما وصلت تحديثات كتير
+  _rt = setTimeout(()=>{ _rt = 0; _lastRender = performance.now(); render(); }, gap >= _MIN_GAP ? 30 : _MIN_GAP - gap);
 }
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && _hiddenDirty){ _hiddenDirty = false; scheduleRender(); } });
 /* ---------- الأونلاين (Presence) ----------
    كل مستخدم بيكتب حضوره في presence/{uid}/{sessionId} ، والأدمن بس بيقراه.
    onDisconnect بيمسح الحضور تلقائي لو النت قطع / التاب اتقفل، وفيه نبضة كل 45 ثانية كحماية. */
@@ -1443,8 +1447,20 @@ function renderLedger(main){
   });
   Object.keys(tot).forEach(k=>{ tot[k] = Math.round(tot[k]*100)/100; });
 
+  const rowsHtml = ()=>rows.map(r=>`
+            <tr data-id="${r.id}" class="${state.selRow===r.id?'sel':''}">
+              <td class="num-cell tnum">${r.num}</td>
+              <td class="name-cell">${escapeHtml(r.name)}${r.rep && state.reps[r.rep] ? `<div class="tag-rep"><span class="dot" style="background:${state.reps[r.rep].color||'#999'}"></span>${escapeHtml(state.reps[r.rep].name)}</div>` : ''}</td>
+              ${noteCell(r.id)}
+              ${FK.map(k=>`<td><input class="cell-amt tnum" type="number" step="any" data-field="${k}" value="${r[k]||''}" placeholder="0"></td>`).join('')}
+              <td><input class="cell-amt tnum" type="number" step="any" data-field="collection" value="${r.collection||''}" placeholder="0"></td>
+              <td><input class="cell-amt tnum" type="number" step="any" data-field="debtYesterday" value="${r.debtYesterday||''}" placeholder="0"></td>
+              <td class="tnum ${r.newDebt>0?'neg':(r.newDebt<0?'pos':'')}">${fmt(r.newDebt)}</td>
+              <td style="white-space:nowrap"><button class="btn sm" data-copyrow="${r.id}" title="نسخ الصف كامل">نسخ</button>${state.user && state.user.role==='rep' ? '' : ` <button class="btn sm" data-sendacc="${r.id}" title="إرسال حساب العميل واتساب أو نسخه">📤</button>`}</td>
+            </tr>
+          `).join('');
   const sideOpen = state.sideOpen===undefined ? window.innerWidth>1100 : !!state.sideOpen;
-  main.innerHTML = `
+  const shell = `
     <div class="topbar">
       <div>
         <h1 class="display">دفتر اليومية</h1>
@@ -1542,18 +1558,7 @@ function renderLedger(main){
           <th>التحصيل</th><th>آجل أمس</th><th>المديونية الجديدة</th><th></th>
         </tr></thead>
         <tbody>
-          ${rows.map(r=>`
-            <tr data-id="${r.id}" class="${state.selRow===r.id?'sel':''}">
-              <td class="num-cell tnum">${r.num}</td>
-              <td class="name-cell">${escapeHtml(r.name)}${r.rep && state.reps[r.rep] ? `<div class="tag-rep"><span class="dot" style="background:${state.reps[r.rep].color||'#999'}"></span>${escapeHtml(state.reps[r.rep].name)}</div>` : ''}</td>
-              ${noteCell(r.id)}
-              ${FK.map(k=>`<td><input class="cell-amt tnum" type="number" step="any" data-field="${k}" value="${r[k]||''}" placeholder="0"></td>`).join('')}
-              <td><input class="cell-amt tnum" type="number" step="any" data-field="collection" value="${r.collection||''}" placeholder="0"></td>
-              <td><input class="cell-amt tnum" type="number" step="any" data-field="debtYesterday" value="${r.debtYesterday||''}" placeholder="0"></td>
-              <td class="tnum ${r.newDebt>0?'neg':(r.newDebt<0?'pos':'')}">${fmt(r.newDebt)}</td>
-              <td style="white-space:nowrap"><button class="btn sm" data-copyrow="${r.id}" title="نسخ الصف كامل">نسخ</button>${state.user && state.user.role==='rep' ? '' : ` <button class="btn sm" data-sendacc="${r.id}" title="إرسال حساب العميل واتساب أو نسخه">📤</button>`}</td>
-            </tr>
-          `).join('')}
+          <!--LROWS-->
         </tbody>
         <tfoot><tr>
           <td></td><td>الإجمالي</td><td></td>
@@ -1567,6 +1572,22 @@ function renderLedger(main){
     </div>
     </div>
   `;
+
+  /* أداء: لو هيكل الصفحة زي ما هو (نفس العملاء والفلاتر والأدوات) والأرقام بس اتغيّرت → نحدّث الخانات في مكانها
+     بدل ما نمسح ونبني الصفحة كلها من الأول (ده كان بيتقّل الموبايل مع كل تحديث لحظي من Firebase). */
+  const LF = renderLedger._lf || (renderLedger._lf = {sig:null, root:null});
+  const _u = state.user, _rep = !!(_u && _u.role==='rep');
+  const sig = [state.day, state.editField||'', isLocked(state.day)?1:0, _u ? _u.role : '', FK.join(','),
+    ledgerSigMask(shell),
+    rows.map(r=>r.id+'\u0002'+r.num+'\u0002'+r.name+'\u0002'+(r.rep && state.reps[r.rep] ? state.reps[r.rep].name+'\u0003'+(state.reps[r.rep].color||'') : '')+'\u0002'+noteCell(r.id)).join('\u0001')
+  ].join('\u0001');
+  if(!_rep && rows.length && LF.sig===sig && LF.root && LF.root===main.firstElementChild && LF.root.isConnected
+     && main.querySelector('.ledger-table tbody tr[data-id]')){
+    ledgerPatchInPlace(main, rows);
+    return;
+  }
+  LF.sig = null;
+  main.innerHTML = shell.replace('<!--LROWS-->', ()=>rowsHtml());
 
   const sideT = $('#sideToggle');
   if(sideT) sideT.onclick = ()=>{ const p=$('#sidePanel'); p.classList.toggle('closed'); state.sideOpen = !p.classList.contains('closed'); };
@@ -1649,6 +1670,7 @@ function renderLedger(main){
   });
   $$('[data-savenote]').forEach(b=>b.onclick = ()=>saveNote(b.dataset.savenote, b.parentNode.querySelector('.note-in').value));
   ledgerWinSetup(main);
+  LF.sig = sig; LF.root = main.firstElementChild;
 }
 
 
@@ -2917,24 +2939,16 @@ function fuCompute1(){
   return {rows:out, from, to};
 }
 function fuCompute2(){
-  const days = fuDays(), r1 = days[fu.d1]||{};
-  let d1 = fu.d1, d2 = fu.d2; if(d2 < d1) d2 = d1;
-  const dates = Object.keys(days).filter(d=>days[d] && typeof days[d]==='object').sort();
+  const days = fuDays(), r1 = days[fu.d1]||{}, r2 = days[fu.d2]||{};
   const keys = fu.ftype==='any' ? finKeys() : [fu.ftype];
   const nums = clientNumbers(), out = [];
   sortedClients().forEach(([id,c])=>{
     if(!matchesRep(c, fu.rep)) return;
     const a = r1[id]; if(!a) return;
     const took = fuTake(a, keys); if(took <= 0) return;
-    let coll = 0, last = '';
-    dates.forEach(d=>{
-      if(d > d2) return;
-      const v = Number((days[d][id]||{}).collection)||0; if(v <= 0) return;
-      if(d >= d1) coll += v;
-      if(d > last) last = d;
-    });
+    const coll = Number((r2[id]||{}).collection)||0;
     const rest = took - coll; if(rest <= 0.005) return;
-    out.push({id, c, num:nums[id], took, coll, rest, last, since: last ? fuDiff(last, d2) : null, kind: coll <= 0.005 ? 'none' : 'part'});
+    out.push({id, c, num:nums[id], took, coll, rest, kind: coll <= 0.005 ? 'none' : 'part'});
   });
   out.sort((x,y)=> y.rest - x.rest || x.num - y.num);
   return out;
@@ -2999,16 +3013,12 @@ function fuPaint2(){
   const modeBtn = (m,l)=>`<button type="button" class="btn sm ${fu.mode===m?'primary':''}" data-fum="${m}">${l}</button>`;
   el.innerHTML = `
     <h2 style="margin:0 0 4px; font-size:18px">سحبوا ومتحصلش</h2>
-    <div style="color:var(--fg-dim); font-size:12.5px; margin-bottom:12px">اللي سحب في يوم، ولا اتحصّل منه المبلغ كله (أو جزء منه) من يوم السحب نفسه لحد اليوم اللي تختاره.</div>
+    <div style="color:var(--fg-dim); font-size:12.5px; margin-bottom:12px">اللي سحب في يوم، ولا اتحصّل منه المبلغ كله (أو جزء منه) في اليوم التاني.</div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); margin-bottom:10px">
       <div class="field"><label>يوم السحب</label><input type="date" id="fuD1" value="${escapeHtml(fu.d1)}"></div>
-      <div class="field"><label>التحصيل لحد يوم</label><input type="date" id="fuD2" value="${escapeHtml(fu.d2)}"></div>
+      <div class="field"><label>يوم التحصيل</label><input type="date" id="fuD2" value="${escapeHtml(fu.d2)}"></div>
       <div class="field"><label>الخانة</label><select id="fuFT"><option value="any" ${fu.ftype==='any'?'selected':''}>أي حاجة</option>
         ${finCols().map(([k,l])=>`<option value="${escapeHtml(k)}" ${fu.ftype===k?'selected':''}>${escapeHtml(l)}</option>`).join('')}</select></div>
-    </div>
-    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px">
-      <button type="button" class="btn sm" data-fud="same">نفس يوم السحب</button>
-      <button type="button" class="btn sm" data-fud="today">لحد النهاردة</button>
     </div>
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px">
       ${modeBtn('all','الكل ('+all.length+')')}${modeBtn('none','متحصلش خالص ('+nNone+')')}${modeBtn('part','اتحصّل جزء ('+nPart+')')}
@@ -3020,7 +3030,7 @@ function fuPaint2(){
         <div class="stat"><div class="label">الباقي</div><div class="val tnum">${fmt(sum('rest'))}</div></div>
       </div>
       ${rows.length ? `<div class="tablewrap"><table>
-        <thead><tr><th>#</th><th>الاسم</th><th>المندوب</th><th>سحب</th><th>اتحصّل</th><th>الباقي</th><th>الحالة</th><th>آخر تحصيل</th><th>من كام يوم</th></tr></thead>
+        <thead><tr><th>#</th><th>الاسم</th><th>المندوب</th><th>سحب</th><th>اتحصّل</th><th>الباقي</th><th>الحالة</th></tr></thead>
         <tbody>${rows.map(r=>`<tr>
           <td class="tnum">${r.num}</td>
           <td class="name-cell">${escapeHtml(r.c.name)}</td>
@@ -3028,14 +3038,11 @@ function fuPaint2(){
           <td class="tnum">${fmt(r.took)}</td>
           <td class="tnum">${fmt(r.coll)}</td>
           <td class="tnum"><b>${fmt(r.rest)}</b></td>
-          <td>${r.kind==='none' ? '<span class="pill danger">متحصلش</span>' : '<span class="pill warn">جزء</span>'}</td>
-          <td class="tnum">${r.last ? escapeHtml(r.last) : '<span class="pill warn">مفيش</span>'}</td>
-          <td class="tnum">${r.since==null ? '—' : r.since}</td></tr>`).join('')}</tbody></table></div>`
-        : `<div class="card"><div class="empty"><div class="ico">✅</div>مفيش حد عليه باقي من اللي سحبوه يوم ${escapeHtml(fu.d1)} لحد ${escapeHtml(fu.d2 < fu.d1 ? fu.d1 : fu.d2)}.</div></div>`}`}`;
-  $('#fuD1', el).onchange = e=>{ if(e.target.value){ fu.d1 = e.target.value; if(fu.d2 < fu.d1) fu.d2 = fu.d1; fuPaint2(); } };
+          <td>${r.kind==='none' ? '<span class="pill danger">متحصلش</span>' : '<span class="pill warn">جزء</span>'}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="card"><div class="empty"><div class="ico">✅</div>مفيش حد عليه باقي من اللي سحبوه يوم ${escapeHtml(fu.d1)}.</div></div>`}`}`;
+  $('#fuD1', el).onchange = e=>{ if(e.target.value){ fu.d1 = e.target.value; fu.d2 = shiftDate(fu.d1, 1); fuPaint2(); } };
   $('#fuD2', el).onchange = e=>{ if(e.target.value){ fu.d2 = e.target.value; fuPaint2(); } };
   $('#fuFT', el).onchange = e=>{ fu.ftype = e.target.value; fuPaint2(); };
-  $$('[data-fud]', el).forEach(b=> b.onclick = ()=>{ fu.d2 = b.dataset.fud==='same' ? fu.d1 : (todayStr() > fu.d1 ? todayStr() : fu.d1); fuPaint2(); });
   $$('[data-fum]', el).forEach(b=> b.onclick = ()=>{ fu.mode = b.dataset.fum; fuPaint2(); });
 }
 function fuPaint(){ fuPaint1(); fuPaint2(); }
@@ -3207,6 +3214,7 @@ function renderReps(main){
       <td style="white-space:nowrap">
         <button class="btn sm" data-view="${id}">عملاؤه</button>
         ${id!=='__none__' ? `<button class="btn sm" data-uploadcoll="${id}">رفع التحصيل</button>` : ''}
+        ${id!=='__none__' ? `<button class="btn sm" data-route="${id}">خط السير</button>` : ''}
         <button class="btn sm" data-exportrep="${id}">تصدير</button>
         ${id!=='__none__' ? `<button class="btn sm" data-editrep="${id}">تعديل</button>` : ''}
       </td>
@@ -3318,6 +3326,7 @@ function renderReps(main){
   $$('[data-editrep]').forEach(b=>b.onclick=()=>openRepModal(b.dataset.editrep));
   $$('[data-uploadcoll]').forEach(b=>b.onclick=()=>openCollectionUpload(b.dataset.uploadcoll));
   $$('[data-exportrep]').forEach(b=>b.onclick=()=>openRepExport(b.dataset.exportrep));
+  $$('[data-route]').forEach(b=>b.onclick=()=>openRouteModal(b.dataset.route));
   $$('[data-view]').forEach(b=>b.onclick=()=>{ state.repFilterC = b.dataset.view; state.tab='clients'; render(); });
 }
 
@@ -3350,6 +3359,120 @@ function openRepModal(id){
       mine.forEach(([cid])=>{ updates['clients/'+cid+'/rep'] = null; });
       state.db && state.db.ref().update(updates);
       toast('تم حذف المندوب'); closeModal();
+    };
+  });
+}
+
+/* ================= خط سير المندوب (ترتيب العملاء للمحصّل) =================
+   على العميل: routeOrder (ترتيبه في خط المندوب) + routeRep (المندوب اللي الترتيب ده بتاعه).
+   الترتيب بيتحسب بس لو routeRep == المندوب الحالي، فأي عميل يتنقل لمندوب تاني (أو عميل جديد)
+   بيرجع آخر الخط تلقائي من غير ما نلمس باقي الكود. والترتيب العام (order) والأرقام (#) مبتتغيرش. */
+function routeRank(c){ return (c && c.routeRep && c.routeRep===c.rep && c.routeOrder!=null && !isNaN(Number(c.routeOrder))) ? Number(c.routeOrder) : Infinity; }
+function routeClientsOf(repId){
+  return sortedClients().filter(([id,c])=>c.rep===repId)
+    .sort((a,b)=>{ const x=routeRank(a[1]), y=routeRank(b[1]); return x===y ? 0 : (x<y ? -1 : 1); });
+}
+
+function openRouteModal(repId){
+  const rep = state.reps[repId]; if(!rep) return;
+  if(state.user && state.user.role==='rep') return toast('خط السير متاح للأدمن بس');
+  if(!state.db) return toast('مش متصل بقاعدة البيانات');
+  const nums = clientNumbers();
+  let list = routeClientsOf(repId).map(([id,c])=>({id, name:c.name, active:c.active!==false, num:nums[id], ranked:routeRank(c)!==Infinity}));
+  if(!list.length) return toast('المندوب ده مفيش عملاء معيّنين ليه');
+  const unranked = list.filter(x=>!x.ranked).length;
+  let dirty = false;
+
+  openModal(`
+    <div class="hd"><h3>خط سير «${escapeHtml(rep.name)}»</h3><button class="btn ghost sm" id="mClose">✕</button></div>
+    <div class="bd">
+      <div class="preview-box" style="margin:0 0 10px">${
+        unranked===list.length ? 'لسه مفيش خط سير محفوظ — الترتيب الحالي هو الترتيب العام. رتّب واضغط «حفظ الخط».'
+        : unranked ? `فيه <b>${unranked}</b> عميل جداد/منقولين لسه مالهمش ترتيب — واقفين في آخر القايمة.`
+        : 'اسحب أي عميل وسيبه في مكانه (من ☰ على الموبايل)، أو استخدم الأسهم، أو اكتب رقم الترتيب. الـ PDF بيطلع بنفس الترتيب ده.'}</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px">
+        <button class="btn sm" id="rtName">رتّب بالاسم</button>
+        <button class="btn sm" id="rtGlobal">رتّب بالترتيب العام</button>
+        <button class="btn sm" id="rtRev">اعكس الترتيب</button>
+        <span style="margin-inline-start:auto; color:var(--fg-dim); font-size:12.5px; align-self:center">${list.length} عميل</span>
+      </div>
+      <div class="rt-box" id="rtList"></div>
+    </div>
+    <div class="ft"><button class="btn" id="mCancel">إلغاء</button><button class="btn primary" id="rtSave">حفظ الخط</button></div>
+  `, root=>{
+    const md = root.querySelector('.modal'); if(md) md.style.maxWidth = '600px';
+    const box = $('#rtList');
+    const paint = ()=>{
+      box.innerHTML = list.map((x,i)=>`<div class="rt-row ${x.active?'':'off'}" data-rid="${x.id}">
+        <span class="rt-grip" data-grip title="اسحب لتغيير الترتيب">☰</span>
+        <input class="rt-pos" type="number" min="1" max="${list.length}" value="${i+1}" data-pos="${x.id}" aria-label="الترتيب">
+        <span class="rt-nm">${escapeHtml(x.name)}${x.active?'':' <small>(موقوف)</small>'}</span>
+        <span class="rt-num">#${x.num}</span>
+        <button class="btn ghost sm" data-up="${x.id}" aria-label="لفوق">↑</button><button class="btn ghost sm" data-dn="${x.id}" aria-label="لتحت">↓</button>
+      </div>`).join('');
+    };
+    const move = (id, to)=>{
+      const i = list.findIndex(x=>x.id===id); if(i<0) return;
+      to = Math.max(0, Math.min(list.length-1, to)); if(to===i){ paint(); return; }
+      const [it] = list.splice(i,1); list.splice(to,0,it); dirty = true; paint();
+      const el = box.querySelector(`[data-rid="${id}"]`); if(el){ el.scrollIntoView({block:'nearest'}); }
+    };
+    paint();
+
+    box.onclick = e=>{
+      const up = e.target.closest('[data-up]'), dn = e.target.closest('[data-dn]');
+      if(up) move(up.dataset.up, list.findIndex(x=>x.id===up.dataset.up)-1);
+      else if(dn) move(dn.dataset.dn, list.findIndex(x=>x.id===dn.dataset.dn)+1);
+    };
+    box.onchange = e=>{ const p = e.target.closest('[data-pos]'); if(p) move(p.dataset.pos, (parseInt(p.value,10)||1)-1); };
+
+    // سحب وإفلات (ماوس + لمس): من ☰ على الموبايل، ومن أي مكان فاضي في الصف بالماوس.
+    // التقاط المؤشر على الصندوق نفسه (مش على الصف) عشان نقل الصف في الصفحة مايقطعش السحب.
+    let drag = null;
+    box.addEventListener('pointerdown', e=>{
+      if(e.pointerType==='mouse' && e.button!==0) return;
+      const row = e.target.closest('.rt-row'); if(!row) return;
+      const grip = e.target.closest('[data-grip]');
+      if(!grip && (e.pointerType!=='mouse' || e.target.closest('input,button,select,textarea'))) return;
+      e.preventDefault();
+      drag = {row, pid:e.pointerId};
+      row.classList.add('drag'); box.classList.add('dragging');
+      try{ box.setPointerCapture(e.pointerId); }catch(_){}
+    });
+    box.addEventListener('pointermove', ev=>{
+      if(!drag || ev.pointerId!==drag.pid) return;
+      const el = document.elementFromPoint(ev.clientX, ev.clientY), over = el && el.closest && el.closest('.rt-row');
+      if(over && over!==drag.row && box.contains(over)){
+        const r = over.getBoundingClientRect();
+        box.insertBefore(drag.row, ev.clientY < r.top + r.height/2 ? over : over.nextSibling);
+      }
+      const br = box.getBoundingClientRect();
+      if(ev.clientY < br.top+30) box.scrollTop -= 14; else if(ev.clientY > br.bottom-30) box.scrollTop += 14;
+    });
+    const dropEnd = ev=>{
+      if(!drag || ev.pointerId!==drag.pid) return;
+      drag = null; box.classList.remove('dragging');
+      try{ box.releasePointerCapture(ev.pointerId); }catch(_){}
+      const m = new Map(list.map(x=>[x.id,x]));
+      const next = [...box.querySelectorAll('.rt-row')].map(r=>m.get(r.dataset.rid)).filter(Boolean);
+      if(next.length===list.length){ if(next.some((x,i)=>x!==list[i])) dirty = true; list = next; }
+      paint();
+    };
+    box.addEventListener('pointerup', dropEnd);
+    box.addEventListener('pointercancel', dropEnd);
+
+    $('#rtName').onclick = ()=>{ list.sort((a,b)=>AR_COLLATOR.compare(a.name,b.name)); dirty = true; paint(); };
+    $('#rtGlobal').onclick = ()=>{ list.sort((a,b)=>a.num-b.num); dirty = true; paint(); };
+    $('#rtRev').onclick = ()=>{ list.reverse(); dirty = true; paint(); };
+
+    const tryClose = async ()=>{ if(dirty && !await askConfirm('فيه تعديلات في الترتيب لسه متحفظتش. تقفل من غير حفظ؟')) return; closeModal(); };
+    $('#mClose').onclick = $('#mCancel').onclick = tryClose;
+    $('#rtSave').onclick = ()=>{
+      const updates = {};
+      list.forEach((x,i)=>{ updates['clients/'+x.id+'/routeOrder'] = i+1; updates['clients/'+x.id+'/routeRep'] = repId; });
+      state.db.ref().update(updates)
+        .then(()=>{ dirty = false; toast(`تم حفظ خط سير ${rep.name} (${list.length} عميل)`); closeModal(); })
+        .catch(err=>toast('خطأ: '+err.message));
     };
   });
 }
@@ -5445,11 +5568,11 @@ async function upUndo(logId){
 /* ================= تصدير تحصيلات المناديب (Excel / PDF) ================= */
 let EXP_COLS = [['fawry','فوري'],['aman','امان'],['masary','مصاري'],['mumkin','ممكن'],['cash','كاش'],
   ['drawn','إجمالي المسحوبات'],['collection','التحصيل'],['debtYesterday','آجل أمس'],['newDebt','المديونية الجديدة']];
-const expState = {repId:'', date:'', hideEmpty:true, debtOnly:true, oneSheet:true, busy:false};
+const expState = {repId:'', date:'', hideEmpty:true, debtOnly:true, oneSheet:true, routeSort:true, busy:false};
 
 function openRepExport(repId){
   if(!state.db) return toast('مش متصل بقاعدة البيانات');
-  Object.assign(expState, {repId:repSelValid(repId), date:state.day, hideEmpty:true, debtOnly:true, oneSheet:true, busy:false});
+  Object.assign(expState, {repId:repSelValid(repId), date:state.day, hideEmpty:true, debtOnly:true, oneSheet:true, routeSort:true, busy:false});
   const exSel = new Set(repSelIds(expState.repId));
   const exRows = [...Object.entries(state.reps).filter(([id,r])=>r).sort((a,b)=>a[1].name.localeCompare(b[1].name,'ar')), ['__none__',{name:'بدون مندوب'}]];
   const exChecks = exRows.map(([id,r])=>`<label class="ex-chip ${exSel.has(id)?'on':''}"><input type="checkbox" data-exr="${id}" ${exSel.has(id)?'checked':''}><span class="ex-dot" style="background:${r.color||'#9aa5a0'}"></span><span class="ex-nm">${escapeHtml(r.name)}</span><span class="ex-ck">✓</span></label>`).join('');
@@ -5475,6 +5598,7 @@ function openRepExport(repId){
         <div class="ex-sec-hd"><b>٣ · الخيارات</b></div>
         <label class="ex-opt"><input type="checkbox" id="exOne" checked><span class="ex-sw"></span><span><b>شيت واحد لكل المناديب</b><small>Excel: تجميع المناديب المختارين في شيت واحد بدل شيت لكل مندوب</small></span></label>
         <label class="ex-opt"><input type="checkbox" id="exHide" checked><span class="ex-sw"></span><span><b>إخفاء العملاء بدون حركة</b><small>العملاء اللي مالهمش حركة في اليوم ده مش هيظهروا</small></span></label>
+        <label class="ex-opt"><input type="checkbox" id="exRoute" checked><span class="ex-sw"></span><span><b>ترتيب العملاء حسب خط السير</b><small>بيتسلسلوا زي خط المندوب (م 1، 2، 3…) بدل الترتيب العام</small></span></label>
         <div class="ex-sub">الـ PDF يطلع فيه مين؟</div>
         <div class="ex-seg">
           <label><input type="radio" name="exPdfScope" value="debt" checked><span>اللي عليهم فلوس بس</span></label>
@@ -5504,6 +5628,7 @@ function openRepExport(repId){
     syncRep();
     $('#exDate').onchange = e=>{ if(e.target.value) expState.date = e.target.value; };
     $('#exHide').onchange = e=>{ expState.hideEmpty = e.target.checked; };
+    $('#exRoute').onchange = e=>{ expState.routeSort = e.target.checked; };
     $$('input[name="exPdfScope"]').forEach(r=>r.onchange = ()=>{ expState.debtOnly = r.value==='debt' && r.checked; });
     $('#exXlsx').onclick = expDoXlsx;
     $('#exPdf').onclick = expDoPdf;
@@ -5526,7 +5651,13 @@ async function expGather(debtOnly){
     const a = (allBy[k] = allBy[k] || {cnt:0, tot:{}}); a.cnt++;
     EXP_COLS.forEach(([f])=>{ a.tot[f] = (a.tot[f]||0) + (v[f]||0); });
     if(debtOnly && !(v.newDebt>0)) return;
-    (byRep[k] = byRep[k] || []).push({num:nums[id], name:c.name, ...v});
+    (byRep[k] = byRep[k] || []).push({num:nums[id], name:c.name, ...v, _rk:routeRank(c)});
+  });
+  // خط السير: ترتيب العملاء جوه كل مندوب + تسلسل م (متسلسل بعد الإخفاء/الفلتر)
+  Object.keys(byRep).forEach(k=>{
+    const arr = byRep[k];
+    if(e.routeSort && k!=='__none__') arr.sort((x,y)=> x._rk===y._rk ? 0 : (x._rk<y._rk ? -1 : 1));
+    arr.forEach((r,i)=>{ r.seq = i+1; });
   });
   const order = e.repId
     ? e.repId.split(',')
@@ -5538,7 +5669,7 @@ async function expGather(debtOnly){
   });
   const grand = {};   // الإجمالي الكلي (كل العملاء) — بيطابق الشاشة
   EXP_COLS.forEach(([f])=>{ grand[f] = upRound(groups.reduce((s,g)=>s+g.allTot[f],0)); });
-  return {date, groups, grand, debtOnly:!!debtOnly, oneSheet:!!e.oneSheet, single: e.repId ? repSelLabel(e.repId) : ''};
+  return {date, groups, grand, route:!!e.routeSort, debtOnly:!!debtOnly, oneSheet:!!e.oneSheet, single: e.repId ? repSelLabel(e.repId) : ''};
 }
 
 function expFileBase(data){
@@ -5555,8 +5686,9 @@ function expBuildXlsx(data){
     let s = b, i = 2; while(used.has(s)) s = b.slice(0,24)+' '+(i++);
     used.add(s); return s;
   };
-  const hdr = ['#','العميل',...EXP_COLS.map(c=>c[1])];
-  const widths = [{wch:6},{wch:32},...EXP_COLS.map(()=>({wch:14}))];
+  const RT = !!data.route;
+  const hdr = [...(RT?['م']:[]),'#','العميل',...EXP_COLS.map(c=>c[1])];
+  const widths = [...(RT?[{wch:5}]:[]),{wch:6},{wch:32},...EXP_COLS.map(()=>({wch:14}))];
   if(data.groups.length>1 && !data.oneSheet){
     const aoa = [[`ملخص التحصيل — يوم ${data.date}`],[],['المندوب','عدد العملاء','إجمالي المسحوبات','التحصيل','المديونية الجديدة']];
     data.groups.forEach(g=>aoa.push([g.name, g.rows.length, g.tot.drawn, g.tot.collection, g.tot.newDebt]));
@@ -5566,28 +5698,28 @@ function expBuildXlsx(data){
     XLSX.utils.book_append_sheet(wb, ws, sheetName('الملخص'));
   }
   if(data.oneSheet && data.groups.length>1){
-    const h2 = ['#','العميل','المندوب',...EXP_COLS.map(c=>c[1])];
+    const h2 = [...(RT?['م']:[]),'#','العميل','المندوب',...EXP_COLS.map(c=>c[1])];
     const aoa = [[`تحصيل المناديب (${data.groups.map(g=>g.name).join(' + ')}) — يوم ${data.date}`],[]];
     data.groups.forEach(g=>{ if(g.note) aoa.push(['ملاحظات '+g.name+': '+g.note.replace(/\s*\n\s*/g,' — ')]); });
     aoa.push(h2);
     const tot = {}; EXP_COLS.forEach(([f])=>{ tot[f] = 0; });
     data.groups.forEach(g=>g.rows.forEach(r=>{
-      aoa.push([r.num, r.name, g.name, ...EXP_COLS.map(([f])=>r[f])]);
+      aoa.push([...(RT?[r.seq]:[]), r.num, r.name, g.name, ...EXP_COLS.map(([f])=>r[f])]);
       EXP_COLS.forEach(([f])=>{ tot[f] += r[f]||0; });
     }));
-    aoa.push(['','الإجمالي','',...EXP_COLS.map(([f])=>upRound(tot[f]))]);
+    aoa.push([...(RT?['']:[]),'','الإجمالي','',...EXP_COLS.map(([f])=>upRound(tot[f]))]);
     aoa.push([]);
-    aoa.push(['','إجمالي كل مندوب']);
-    data.groups.forEach(g=>aoa.push(['',g.name,'',...EXP_COLS.map(([f])=>g.tot[f])]));
+    aoa.push([...(RT?['']:[]),'','إجمالي كل مندوب']);
+    data.groups.forEach(g=>aoa.push([...(RT?['']:[]),'',g.name,'',...EXP_COLS.map(([f])=>g.tot[f])]));
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{wch:6},{wch:32},{wch:20},...EXP_COLS.map(()=>({wch:14}))];
+    ws['!cols'] = [...(RT?[{wch:5}]:[]),{wch:6},{wch:32},{wch:20},...EXP_COLS.map(()=>({wch:14}))];
     XLSX.utils.book_append_sheet(wb, ws, sheetName('تحصيل المناديب'));
     return wb;
   }
   data.groups.forEach(g=>{
     const aoa = [[`المندوب: ${g.name} — يوم ${data.date}`], g.note ? ['ملاحظات: '+g.note.replace(/\s*\n\s*/g,' — ')] : [], hdr];
-    g.rows.forEach(r=>aoa.push([r.num, r.name, ...EXP_COLS.map(([f])=>r[f])]));
-    aoa.push(['','الإجمالي',...EXP_COLS.map(([f])=>g.tot[f])]);
+    g.rows.forEach(r=>aoa.push([...(RT?[r.seq]:[]), r.num, r.name, ...EXP_COLS.map(([f])=>r[f])]));
+    aoa.push([...(RT?['']:[]),'','الإجمالي',...EXP_COLS.map(([f])=>g.tot[f])]);
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = widths;
     XLSX.utils.book_append_sheet(wb, ws, sheetName(g.name));
@@ -5628,9 +5760,9 @@ function expBuildHtml(data){
   const n = v => v ? fmt(v) : '<span class="z">—</span>';
   const table = g=>`
     <table>
-      <thead><tr><th class="num">#</th><th class="nm">العميل</th>${PDF_COLS.map((c,i)=>`<th class="c${i} ${c[0]==='collection'?'hl':''}">${c[1]}</th>`).join('')}</tr></thead>
-      <tbody>${g.rows.map(r=>`<tr><td class="num">${r.num}</td><td class="nm">${escapeHtml(r.name)}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?fmt(r[f]):n(r[f])}</td>`).join('')}</tr>`).join('')}</tbody>
-      <tfoot><tr><td></td><td class="nm">${data.debtOnly ? 'إجمالي اللي عليهم فلوس (اللي في الجدول)' : 'الإجمالي'}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.tot[f])}</td>`).join('')}</tr>${data.debtOnly ? `<tr><td></td><td class="nm">إجمالي المندوب (كل العملاء — زي الشاشة)</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.allTot[f])}</td>`).join('')}</tr>` : ''}</tfoot>
+      <thead><tr>${data.route ? '<th class="num">م</th>' : ''}<th class="num">#</th><th class="nm">العميل</th>${PDF_COLS.map((c,i)=>`<th class="c${i} ${c[0]==='collection'?'hl':''}">${c[1]}</th>`).join('')}</tr></thead>
+      <tbody>${g.rows.map(r=>`<tr>${data.route ? `<td class="num">${r.seq}</td>` : ''}<td class="num">${r.num}</td><td class="nm">${escapeHtml(r.name)}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?fmt(r[f]):n(r[f])}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">${data.debtOnly ? 'إجمالي اللي عليهم فلوس (اللي في الجدول)' : 'الإجمالي'}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.tot[f])}</td>`).join('')}</tr>${data.debtOnly ? `<tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">إجمالي المندوب (كل العملاء — زي الشاشة)</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.allTot[f])}</td>`).join('')}</tr>` : ''}</tfoot>
     </table>`;
   const summary = data.groups.length>1 ? `
     <section>
@@ -7284,6 +7416,31 @@ function recalcLedgerDom(){
   const cols = {}; LEDGER_COLS.forEach(([k,l])=>cols[l]=k);
   main.querySelectorAll('.tot-item').forEach(it=>{ const k = cols[(it.querySelector('span')||{textContent:''}).textContent.trim()]; const b = it.querySelector('b'); if(k && b) b.textContent = fmt(tot[k]); });
 }
+/* ---- أداء اليومية: مقارنة هيكل الصفحة (من غير الأرقام) + تحديث الخانات في مكانها ---- */
+function ledgerSigMask(h){
+  return h.replace(/class="tnum[^"]*">[^<]*<\/td>/g,'class="tnum"></td>')
+          .replace(/(<div class="val tnum"[^>]*>)[^<]*(<small>)/g,'$1$2')
+          .replace(/(<b class="tnum">)[^<]*(<\/b>)/g,'$1$2');
+}
+function ledgerPatchInPlace(main, rows){
+  const K = [...finKeys(),'collection','debtYesterday'];
+  const byId = new Map(); let changed = false;
+  main.querySelectorAll('.ledger-table tbody tr[data-id]').forEach(tr=>byId.set(tr.dataset.id, tr));
+  for(let n=0; n<rows.length; n++){
+    const r = rows[n], tr = byId.get(r.id); if(!tr) continue;
+    let inps = _rcCache.get(tr);
+    if(!inps){ inps = K.map(k=>tr.querySelector(`input[data-field="${k}"]`)); _rcCache.set(tr, inps); }
+    for(let i=0;i<K.length;i++){
+      const inp = inps[i]; if(!inp) continue;
+      const want = Number(r[K[i]])||0;
+      if((Number(inp.value)||0)===want) continue;
+      if(document.activeElement===inp && hasPend(state.day, r.id, K[i])) continue;   // المستخدم بيكتب فيها دلوقتي
+      inp.value = want ? want : ''; changed = true;
+    }
+  }
+  if(changed) recalcLedgerDom();
+  if(pendCount() || main.querySelector('input.cell-amt.dirty')) paintDirty();
+}
 let _sbTimer = 0;
 function ensureSaveBar(){
   let b = $('#saveBar');
@@ -8674,7 +8831,8 @@ async function add(){
     QE.recent.unshift(id); QE.recent = QE.recent.filter((x,i,a)=>a.indexOf(x)===i).slice(0,7);
     QE.busy = false;               // التسجيلة الجاية متستناش تأكيد السيرفر على اللي قبلها
     note('', `⏳ بسجّل <b>${fmt(amt)}</b> ${E(sl)} على <span class="big">${E(nm)}</span>`);
-    refresh(); inp.focus();
+    refresh();
+    { const sr = $('#qeSearch'); if(sr){ sr.value = ''; QE.q = ''; sr.focus(); } }   // بعد التسجيل نرجع لخانة البحث على طول عشان الرقم اللي بعده
     p.then(()=>{ if(e.st==='unk'){ e.st = 'ok'; saveLog(); refresh(); } }).catch(()=>{});
     const ack = await withTimeout(p).catch(err=>err);
     if(ack==='ok'){
@@ -8839,10 +8997,10 @@ function bind(){
   $('#hmNext').onclick  = go(()=>{ state.day = shiftDate(state.day,1); });
   $('#hmToday').onclick = go(()=>{ state.day = todayStr(); });
   $('#hmDay').onchange  = e=>{ if(!e.target.value) return; state.day = e.target.value; bindDay(state.day); render(); };
-  $('#hmRoot').addEventListener('click', e=>{
+  $('#hmRoot').addEventListener('click', async e=>{
     const b = e.target.closest('[data-go]'); if(!b) return;
     if(b.id==='hm_coll'){ showCollectors(); return; }   // كارت إجمالي التحصيل: يعرض مين اللي اتحصّل منهم
-    if(b.dataset.go==='closing' && window.openClosingFor) window.openClosingFor(state.day);   // تقفيلة اليوم تفتح على نفس اليوم
+    if(b.dataset.go==='closing' && window.openClosingFor){ if(await window.openClosingFor(state.day)===false) return; }   // تقفيلة اليوم تفتح على نفس اليوم
     state.tab = b.dataset.go; render();
   });
 }
@@ -9083,17 +9241,32 @@ const closings = () => {            // كل الأيام اللي فيها دا�
 };
 const hist = () => Object.keys(closings()).sort().reverse();
 /* فلوس الموردين (الصافي) لتقفيلة: الجديدة (snap) من اللقطة المحفوظة، والقديمة من أرصدة الموردين الحالية زي ما كان بيحصل في راس المال */
-function recSuppliersNet(r){
+/* رصيد المورد (آخر اليوم) في تاريخ معيّن: اليوم الحالي = الأرصدة الحالية، واليوم السابق = لقطة suppliers/<id>/days/<التاريخ> بتاعت نفس اليوم */
+function supBalAt(sp, date){
+  if(!sp) return 0;
+  const head = (typeof supHeadDay==='function') ? supHeadDay() : todayStr();
+  if(!date || date >= head) return capSupBal(sp);
+  const days = sp.days || {}, keys = Object.keys(days).filter(isDate).sort();
+  const val = d => { const x = days[d]||{}; if(x.bal!=null) return q2(x.bal);
+    return q2((Number(x.prev!=null?x.prev:x.prevBalance)||0)+(Number(x.withdrawals)||0)-(Number(x.commission)||0)-(Number(x.paid!=null?x.paid:x.collection)||0)); };
+  if(days[date]) return val(date);
+  let before = null; keys.forEach(k=>{ if(k<date) before = k; });
+  if(before) return val(before);
+  const after = keys.find(k=>k>date);
+  if(after){ const x = days[after]; return q2(Number(x.prev!=null?x.prev:x.prevBalance)||0); }
+  return capSupBal(sp);
+}
+function recSuppliersNet(r, date){
   if(r.snap){ let t = 0; Object.values(r.owe||{}).forEach(x=>{ t += q2(x && x.bal) - q2(x && x.col); }); return q2(t); }
-  let t = 0; Object.values(state.suppliers||{}).forEach(sp=>{ if(sp && sp.name) t += capSupBal(sp); }); return q2(t);
+  let t = 0; Object.values(state.suppliers||{}).forEach(sp=>{ if(sp && sp.name) t += supBalAt(sp, date); }); return q2(t);
 }
 /* قيم التقفيلة في شكل موحّد. القديمة (من غير prevCapital) بنستنتج السابق = capital − العمولة + المصروفات، فرأس المال الجديد بيطلع نفس capital المسجلة بالظبط */
-function recVals(r){
+function recVals(r, date){
   const v = blank();
   v.commission = num(r.commission); v.expenses = num(r.expenses); v.pending = num(r.pending);
   MASTERS.forEach(k=>{ v[k] = num((r[k]||{}).collect); });
   v.prevCapital = r.prevCapital!==undefined && r.prevCapital!==null ? num(r.prevCapital) : q2(num(r.capital) - v.commission + v.expenses);
-  v.suppliers = recSuppliersNet(r);
+  v.suppliers = recSuppliersNet(r, date);
   return v;
 }
 function suggestion(date){   // رأس المال بتاع آخر يوم قبل التاريخ ده (capital = رأس المال الجديد)
@@ -9103,12 +9276,12 @@ function suggestion(date){   // رأس المال بتاع آخر يوم قبل 
 const validDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d||'') && !isNaN(new Date(d+'T00:00:00Z').getTime());
 const when = ts => ts ? new Date(ts).toLocaleString('ar-EG',{dateStyle:'medium', timeStyle:'short'}) : '';
 /* قايمة الموردين لتقفيلة محفوظة (للتفاصيل والـPDF) */
-function recOweList(r){
+function recOweList(r, date){
   const sups = state.suppliers||{}, owe = r.owe||{}, out = [];
   if(r.snap){ Object.values(owe).forEach(x=>{ if(x) out.push({name:x.name||'—', bal:q2(x.bal), col:q2(x.col)}); }); }
   else{
     const ids = new Set(Object.keys(sups).filter(id=>sups[id] && sups[id].name)); Object.keys(owe).forEach(id=>ids.add(id));
-    ids.forEach(id=>{ const sp = sups[id], col = q2((owe[id]||{}).col); out.push({name:(sp&&sp.name)||(owe[id]&&owe[id].name)||'—', bal: sp ? q2(capSupBal(sp)+col) : col, col}); });
+    ids.forEach(id=>{ const sp = sups[id], col = q2((owe[id]||{}).col); out.push({name:(sp&&sp.name)||(owe[id]&&owe[id].name)||'—', bal: sp ? q2(supBalAt(sp, date)+col) : col, col}); });
   }
   return out.filter(x=>x.bal||x.col).map(x=>({...x, net:q2(x.bal-x.col)})).sort((a,b)=>String(a.name).localeCompare(String(b.name),'ar'));
 }
@@ -9140,7 +9313,7 @@ function oweRows(){
   ids.forEach(id=>{
     const sp = sups[id], sn = saved[id];
     const name = (sp && sp.name) || (sn && sn.name) || '—';
-    const bal = (snapMode && sn && sn.bal!==undefined) ? q2(sn.bal) : (sp ? q2(capSupBal(sp) + q2(sn && sn.col)) : q2(sn && (sn.bal!==undefined ? sn.bal : sn.col)));
+    const bal = (snapMode && sn && sn.bal!==undefined) ? q2(sn.bal) : (sp ? q2(supBalAt(sp, F.date) + q2(sn && sn.col)) : q2(sn && (sn.bal!==undefined ? sn.bal : sn.col)));
     const col = q2(F.owe[id]);
     if(bal || col) rows.push({id, name, bal, col, net:q2(bal-col), gone:!sp});
   });
@@ -9196,6 +9369,7 @@ function bind(){
   $('#clDate').onchange = e=>onDate(e.target.value);
   $('#clRoot').addEventListener('input', e=>{
     const el = e.target; if(!el.dataset) return;
+    F._autoDirty = false;
     if(el.dataset.k){
       const v = onNumInput(el); F.vals[el.dataset.k] = v; F.dirty = true; F.msg = null;
       if(el.dataset.k==='prevCapital'){ const s = suggestion(F.date); F.prevManual = s ? s.value!==v : v!==0; }
@@ -9213,8 +9387,8 @@ function bind(){
     if(n) n.focus(); else e.target.blur();
   });
   $('#clRoot').addEventListener('click', e=>{
-    if(e.target.id==='clUseSug'){ const s = suggestion(F.date); if(!s) return; F.vals.prevCapital = s.value; F.prevManual = false; F.dirty = true; setInputs(true); renderLive(); return; }
-    if(e.target.id==='clLive'){ F.liveBal = !F.liveBal; F._sig = null; renderLive(); return; }
+    if(e.target.id==='clUseSug'){ const s = suggestion(F.date); if(!s) return; F.vals.prevCapital = s.value; F.prevManual = false; F.dirty = true; F._autoDirty = false; setInputs(true); renderLive(); return; }
+    if(e.target.id==='clLive'){ F._autoDirty = false; F.liveBal = !F.liveBal; if(F.liveBal) F.dirty = true; else F._noAuto = true; F._sig = null; renderLive(); return; }
     const m = e.target.closest('#clMore'); if(m){ F.limit += 31; renderHistory(); return; }
     const b = e.target.closest('[data-act]'); if(!b) return;
     const d = b.dataset.d;
@@ -9228,6 +9402,16 @@ function setInputs(force){
   const d = $('#clDate'); if(d && (force || document.activeElement!==d)) d.value = F.date || '';
   const nt = $('#clNote'); if(nt && (force || document.activeElement!==nt)) nt.value = F.note || '';
   if(force) F._sig = null;
+}
+/* فروق الأرصدة المحفوظة في التقفيلة عن الأرصدة الحالية في تبويب الموردين */
+function snapDiffs(rec, date){
+  const sups = state.suppliers || {}, saved = (rec && rec.owe) || {}, out = [];
+  Object.keys(saved).forEach(id=>{
+    const sp = sups[id], sn = saved[id]; if(!sp || !sn || sn.bal===undefined) return;
+    const live = q2(supBalAt(sp, date) + q2(sn.col)), old = q2(sn.bal), diff = q2(live-old);
+    if(diff) out.push({name:(sp.name||sn.name||'—'), saved:old, live, diff});
+  });
+  return out;
 }
 function renderOwe(rows){
   const body = $('#clOweBody'); if(!body) return;
@@ -9248,19 +9432,34 @@ function renderOwe(rows){
   { const tb = body.closest('table'); if(tb) tb.classList.toggle('has-col', sc!==0); }   // عمود التحصيل بيظهر بس لو تقفيلة قديمة محفوظ فيها تحصيل
   const h = $('#clOweHint');
   const _rec = F.loadedDate ? closings()[F.loadedDate] : null;
+  const _dif = (_rec && _rec.snap && !F.liveBal) ? snapDiffs(_rec, F.loadedDate) : [];
+  const _difHtml = _dif.length
+    ? '<div style="margin-top:6px;padding:8px 10px;border-radius:9px;background:var(--warn-soft);color:var(--warn);font-weight:700">⚠ فيه فرق بين أرصدة التقفيلة المحفوظة وتبويب الموردين الحالي:<br>'
+      + _dif.map(x=>E(x.name)+': المحفوظ '+fmt(x.saved)+' ← الحالي '+fmt(x.live)+' (فرق '+(x.diff>0?'+':'')+fmt(x.diff)+')').join('<br>')
+      + '<br>لو التغيير حقيقي دوس «حدّثها من تبويب الموردين» وبعدين «حفظ التقفيلة».</div>'
+    : '';
   h.innerHTML = (_rec && _rec.snap)
-    ? (F.liveBal ? 'الأرصدة دلوقتي من تبويب الموردين (لايف). <button type="button" id="clLive">رجّع الأرصدة المحفوظة وقت التقفيلة</button>'
-                 : 'الأرصدة محفوظة زي ما كانت وقت التقفيلة دي. <button type="button" id="clLive">حدّثها من تبويب الموردين</button>')
+    ? (F.liveBal ? 'الأرصدة دلوقتي من تبويب الموردين (لايف) — لازم تدوس «حفظ التقفيلة» عشان تتثبت. <button type="button" id="clLive">رجّع الأرصدة المحفوظة وقت التقفيلة</button>'
+                 : 'الأرصدة محفوظة زي ما كانت وقت التقفيلة دي. <button type="button" id="clLive">حدّثها من تبويب الموردين</button>' + _difHtml)
     : 'الأرصدة بتتجاب لايف من تبويب الموردين. التحصيل من الموردين بتسجّله في تبويب الموردين (تعديل المورد).';
 }
+/* تقفيلة محفوظة (لقطة): آجل السوق بيتثبّت على القيمة المحفوظة وقتها، مش بيتغيّر مع تعديلات اليومية بعد كده. «حدّثها من تبويب الموردين» بيرجّعه لايف */
+function frozenMarket(){ const rec = F.loadedDate ? closings()[F.loadedDate] : null; return (rec && (rec.snap || (rec.market && rec.market.collect!=null)) && !F.liveBal) ? q2((rec.market||{}).collect) : null; }
 function renderLive(){
   ensureDebt();
-  F.vals.market = F.debtReady ? calcDebt() : 0;
+  // تلقائي: آخر تقفيلة محفوظة لو أرصدة الموردين اتغيرت بعد الحفظ → نعرض الأرصدة الحالية على طول (ولازم حفظ عشان تتثبت)
+  if(F.loadedDate && F.loadedDate===hist()[0] && !F.liveBal && !F._noAuto){
+    const _c = closings()[F.loadedDate];
+    if(_c && _c.snap && snapDiffs(_c, F.loadedDate).length){ F._autoDirty = !F.dirty; F.liveBal = true; F.dirty = true; F._sig = null; }
+  }
+  const fm = frozenMarket();
+  F.vals.market = fm!==null ? fm : (F.debtReady ? calcDebt() : 0);
   const mk = $('#clMarketHint'), mi = $('#cl_market');
-  if(mi) mi.value = F.debtReady ? (toText(F.vals.market) || '0') : '…';
+  if(mi) mi.value = (fm!==null || F.debtReady) ? (toText(F.vals.market) || '0') : '…';
   if(mk){
     const sv = F.loadedDate && closings()[F.loadedDate];
-    if(F.debtErr) mk.textContent = 'مش قادر أقرا اليومية: '+F.debtErr;
+    if(fm!==null){ mk.innerHTML = 'محفوظ في التقفيلة زي ما كان وقتها.' + (F.debtReady && calcDebt()!==fm ? ' المديونية الحالية في اليومية <b class="tnum">'+fmt(calcDebt())+'</b> — لو عايز تحدّثه دوس «حدّثها من تبويب الموردين».' : ''); }
+    else if(F.debtErr) mk.textContent = 'مش قادر أقرا اليومية: '+F.debtErr;
     else if(!F.debtReady) mk.textContent = 'بحمّل المديونية الجديدة من اليومية…';
     else mk.innerHTML = 'بيتسحب لوحده من اليومية: المديونية الجديدة ليوم '+E(F.date)+' = <b class="tnum">'+fmt(F.vals.market)+'</b>'
       + (sv && q2(sv.market)!==F.vals.market ? ' — المحفوظ في التقفيلة كان <b class="tnum">'+fmt(q2(sv.market))+'</b> وهيتحدّث لما تحفظ.' : '');
@@ -9268,10 +9467,10 @@ function renderLive(){
   const rows = oweRows();
   F.vals.suppliers = q2(rows.reduce((t,r)=>t+r.net,0));
   renderOwe(rows);
-  const r = calc(F.vals), empty = FIELDS.every(f=>f.auto || !F.vals[f.k]);
+  const r = calc(F.vals), empty = FIELDS.every(f=>f.auto || f.k==='prevCapital' || !F.vals[f.k]) && !F.loadedDate && !rows.some(x=>x.col);
   const st = $('#clStatus'), mini = $('#clMiniSt');
   let cls = '', main = '', sub = '';
-  if(empty){ main = 'اكتب الأرقام وهتظهر النتيجة هنا'; }
+  if(empty){ main = 'مفيش تقفيلة محفوظة ليوم '+F.date; sub = 'اكتب الأرقام وهتظهر النتيجة هنا'; }
   else if(r.status==='balanced'){ cls = 'balanced'; main = '✓ التقفيلة متزنة'; sub = 'الفرق = صفر'; }
   else if(r.status==='short'){ cls = 'short'; main = '⚠ عجز '+fmt(r.diff); sub = 'رأس المال أكبر من الأرصدة'; }
   else { cls = 'over'; main = '↑ زيادة '+fmt(Math.abs(r.diff)); sub = 'الأرصدة أكبر من رأس المال'; }
@@ -9280,7 +9479,7 @@ function renderLive(){
   $('#clNewCap').textContent = fmt(r.newCapital);
   $('#clSup').textContent = fmt(F.vals.suppliers);
   $('#clTotal').textContent = fmt(r.totalBalances);
-  const df = $('#clDiff'); df.textContent = fmt(r.diff); df.className = 'tnum ' + (empty||r.diff===0 ? (empty?'':'pos') : (r.diff>0 ? 'neg' : 'warn'));
+  const df = $('#clDiff'); df.textContent = empty ? '—' : fmt(r.diff); df.className = 'tnum ' + (empty||r.diff===0 ? (empty?'':'pos') : (r.diff>0 ? 'neg' : 'warn'));
   const s = suggestion(F.date), h = $('#clPrevHint');
   if(!s) h.textContent = 'مفيش تقفيلة قبل التاريخ ده — اكتب رأس المال السابق بإيدك.';
   else if(s.value===q2(F.vals.prevCapital)) h.textContent = 'جاي تلقائي من رأس المال الجديد في تقفيلة يوم '+s.date+' (تقدر تعدّله).';
@@ -9299,7 +9498,7 @@ function renderHistory(){
   if(!ds.length){ box.innerHTML = '<div class="card cl-empty">لسه مفيش تقفيلات محفوظة. أول تقفيلة تحفظها هتظهر هنا.</div>'; return; }
   const shown = ds.slice(0, F.limit);
   box.innerHTML = `<div class="tablewrap"><table class="cl-table"><thead><tr><th>التاريخ</th><th>رأس المال الجديد</th><th class="c-tot">إجمالي الأرصدة</th><th>الفرق</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${shown.map(d=>{ const r = calc(recVals(closings()[d])); const cls = r.diff===0 ? 'pos' : (r.diff>0 ? 'neg' : 'warn');
+    ${shown.map(d=>{ const r = calc(recVals(closings()[d], d)); const cls = r.diff===0 ? 'pos' : (r.diff>0 ? 'neg' : 'warn');
       return `<tr class="${F.loadedDate===d?'cur':''}"><td>${E(d)}</td><td>${fmt(r.newCapital)}</td><td class="c-tot">${fmt(r.totalBalances)}</td><td class="${cls}">${fmt(r.diff)}</td>
         <td><span class="pill ${r.status==='balanced'?'good':(r.status==='short'?'danger':'warn')}">${STATUS[r.status]}</span></td>
         <td><div class="cl-acts"><button class="btn sm" data-act="view" data-d="${E(d)}" type="button">تفاصيل</button><button class="btn sm" data-act="edit" data-d="${E(d)}" type="button">تعديل</button><button class="btn sm" data-act="pdf" data-d="${E(d)}" type="button">PDF</button><button class="btn sm danger" data-act="del" data-d="${E(d)}" type="button">حذف</button></div></td></tr>`; }).join('')}
@@ -9316,18 +9515,18 @@ function refresh(){
 /* ---------- فتح / جديد / تغيير التاريخ ---------- */
 function loadInto(d){
   const c = closings()[d]; if(!c) return;
-  F.date = d; F.vals = recVals(c); F.note = c.note || '';
+  F.date = d; F.vals = recVals(c, d); F.note = c.note || '';
   F.owe = {}; Object.entries(c.owe||{}).forEach(([id,x])=>{ F.owe[id] = q2(x && x.col); });
-  F.liveBal = false;
+  F.liveBal = false; F._noAuto = false;
   const s = suggestion(d);
   F.prevManual = c.prevManual!==undefined ? !!c.prevManual : (s ? s.value!==F.vals.prevCapital : F.vals.prevCapital!==0);
-  F.loadedDate = d; F.dirty = false; F.msg = null;
+  F.loadedDate = d; F.dirty = false; F._autoDirty = false; F.msg = null;
   setInputs(true); renderLive(); renderHistory();
 }
 function resetBlank(date){
-  F.date = date; F.vals = blank(); F.note = ''; F.owe = {}; F.liveBal = false; F.prevManual = false; F.loadedDate = null; F.dirty = false; F.msg = null; F._sig = null;
+  F.date = date; F.vals = blank(); F.note = ''; F.owe = {}; F.liveBal = false; F.prevManual = false; F.loadedDate = null; F.dirty = false; F._autoDirty = false; F._noAuto = false; F.msg = null; F._sig = null;
 }
-async function discardOk(what){ return !F.dirty || await askConfirm('فيه أرقام مكتوبة لسه متحفظتش. لو كملت هتضيع — '+what+'؟'); }
+async function discardOk(what){ return !F.dirty || !!F._autoDirty || await askConfirm('فيه أرقام مكتوبة لسه متحفظتش. لو كملت هتضيع — '+what+'؟'); }
 const addDay = (d,n) => new Date(Date.parse(d+'T00:00:00Z') + n*86400000).toISOString().slice(0,10);
 function nextFreeDate(){   // النهارده لو لسه مفيهوش تقفيلة، وإلا أول يوم بعده فاضي
   let d = todayStr(), i = 0; while(closings()[d] && i++<400) d = addDay(d,1); return d;
@@ -9349,24 +9548,24 @@ async function onDate(nd){
     if(!await discardOk('تفتح تقفيلة يوم '+nd)){ setInputs(true); return; }
     loadInto(nd); return;
   }
-  if(F.loadedDate){   // كنت بتعدّل تقفيلة محفوظة وروحت لتاريخ مفيهوش تقفيلة: ابدأ جديدة
-    if(!await discardOk('تبدأ تقفيلة جديدة ليوم '+nd)){ setInputs(true); return; }
-    resetBlank(nd);
-  }
-  F.date = nd;
-  if(!F.prevManual){ const s = suggestion(nd); F.vals.prevCapital = s ? s.value : 0; }
-  setInputs(true); renderLive();
+  // تاريخ مفيهوش تقفيلة: فورم نضيف بنفس التاريخ (من غير أرقام يوم تاني)
+  if(!await discardOk('تبدأ تقفيلة جديدة ليوم '+nd)){ setInputs(true); return; }
+  resetBlank(nd);
+  { const s = suggestion(nd); if(s) F.vals.prevCapital = s.value; }
+  setInputs(true); renderLive(); renderHistory();
 }
 /* بتتندهي من الصفحة الرئيسية: ملخص تقفيلة يوم (من نفس الداتا) */
 window.closingSummary = function(date){
   const r = closings()[date]; if(!r) return {has:false};
-  const v = recVals(r), res = calc(v), tc = q2(MASTERS.reduce((t,k)=>t+v[k],0) + v.pending);
+  const v = recVals(r, date), res = calc(v), tc = q2(MASTERS.reduce((t,k)=>t+v[k],0) + v.pending);
   return {has:true, cap:res.newCapital, tc, com:v.commission, owe:v.suppliers, net:res.totalBalances};
 };
 /* بتتندهي من الصفحة الرئيسية: افتح التقفيلة بتاعة يوم معيّن */
-window.openClosingFor = function(d){
-  if(F.dirty || !validDate(d)) return;
-  if(F.date!==d) resetBlank(d);
+window.openClosingFor = async function(d){
+  if(!validDate(d) || F.date===d) return true;
+  if(!await discardOk('تفتح تقفيلة يوم '+d)) return false;
+  resetBlank(d);            // refresh() بيحمّل التقفيلة المحفوظة للتاريخ ده لو موجودة، وإلا بيفتح تقفيلة فاضية بنفس التاريخ
+  return true;
 };
 
 /* ---------- الحفظ ---------- */
@@ -9388,8 +9587,9 @@ async function save(){
   const date = F.date;
   if(!validDate(date)) return msg('err','اختار تاريخ صحيح للتقفيلة.');
   ensureDebt();
-  if(!F.debtReady) return msg('err', F.debtErr ? 'مش قادر أقرا المديونية الجديدة من اليومية: '+E(F.debtErr) : 'لسه بحمّل «آجل السوق» (المديونية الجديدة) من اليومية — استنى ثانية وجرّب تاني.');
-  F.vals.market = calcDebt();
+  const _fm = (F.loadedDate===date) ? frozenMarket() : null;
+  if(_fm===null && !F.debtReady) return msg('err', F.debtErr ? 'مش قادر أقرا المديونية الجديدة من اليومية: '+E(F.debtErr) : 'لسه بحمّل «آجل السوق» (المديونية الجديدة) من اليومية — استنى ثانية وجرّب تاني.');
+  F.vals.market = _fm!==null ? _fm : calcDebt();
   if(FIELDS.every(f=>f.auto || !F.vals[f.k]) && !Object.values(F.owe).some(v=>q2(v))) return msg('err','مفيش أرقام متدخلة — اكتب بيانات التقفيلة الأول.');
   const old = closings()[date];
   if(old && !await askConfirm('فيه داتا محفوظة ليوم '+date+' (راس المال/التجميع). تعدّلها بالأرقام الجديدة؟')) return;
@@ -9467,6 +9667,21 @@ tfoot td{background:#f3f3f3; font-weight:800}
 .foot{margin-top:16px; color:#777; font-size:12px}
 .note{border:1px solid #e3c36b; background:#fff8e1; border-radius:6px; padding:10px 14px; white-space:pre-wrap; line-height:1.8}
 ${window.PDF_SOFT_CSS_Z}
+
+/* ===== خط سير المندوب ===== */
+.rt-box{max-height:56vh; overflow:auto; border:1px solid var(--border); border-radius:12px; background:var(--surface)}
+.rt-row{display:flex; align-items:center; gap:8px; padding:5px 10px; border-bottom:1px solid var(--border); background:var(--surface)}
+.rt-row:last-child{border-bottom:none}
+.rt-row.off{opacity:.55}
+.rt-row.drag{background:var(--accent-soft); box-shadow:0 6px 16px rgba(0,0,0,.2); position:relative; z-index:2}
+.rt-grip{cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; padding:6px 8px; color:var(--fg-dim); font-size:18px; line-height:1}
+.rt-row .rt-pos{width:58px!important; min-height:36px!important; text-align:center; font-weight:800; padding:4px!important}
+.rt-nm{flex:1; min-width:0; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.rt-nm small{color:var(--fg-dim); font-weight:500}
+.rt-box.dragging{user-select:none; -webkit-user-select:none; cursor:grabbing}
+@media (pointer:fine){.rt-row{cursor:grab}}
+.rt-num{color:var(--fg-dim); font-size:12px; white-space:nowrap}
+.rt-row .btn.sm{min-height:34px; padding:4px 9px}
 </style></head><body>
 <h1>تقفيلة اليوم${D.unsaved?'<span class="tag">لم تُحفظ بعد</span>':''}</h1><div class="meta">يوم ${E(D.date)}${D.meta?' · '+E(D.meta):''}</div>
 <h2>رأس المال</h2>
@@ -9514,15 +9729,15 @@ function pdfForm(){      // اللي على الشاشة دلوقتي (حتى ل
 }
 function pdfSaved(d){    // تقفيلة محفوظة من السجل
   const c = closings()[d]; if(!c) return;
-  const vals = recVals(c);
-  openPrint(pdfHtml({date:d, note:c.note||'', vals, owe:recOweList(c), r:calc(vals), unsaved:false, meta: c.updatedAt ? 'آخر تعديل '+when(c.updatedAt)+(c.byName?' بواسطة '+c.byName:'') : ''}));
+  const vals = recVals(c, d);
+  openPrint(pdfHtml({date:d, note:c.note||'', vals, owe:recOweList(c, d), r:calc(vals), unsaved:false, meta: c.updatedAt ? 'آخر تعديل '+when(c.updatedAt)+(c.byName?' بواسطة '+c.byName:'') : ''}));
 }
 
 /* ---------- التفاصيل والحذف ---------- */
 function details(d){
   const c = closings()[d]; if(!c) return;
-  const v = recVals(c), r = calc(v), cls = r.diff===0 ? 'good' : (r.diff>0 ? 'danger' : 'warn');
-  const ow = recOweList(c);
+  const v = recVals(c, d), r = calc(v), cls = r.diff===0 ? 'good' : (r.diff>0 ? 'danger' : 'warn');
+  const ow = recOweList(c, d);
   const oldSt = c.closing && c.closing.status ? (c.closing.status==='ok' ? 'balanced' : c.closing.status) : '';
   const stNote = oldSt && oldSt!==r.status ? `<div class="cl-hint" style="margin-top:8px">الحالة المسجلة يدويًا قبل كده: <b>${E(oldSt==='balanced'?'تمام':(oldSt==='short'?'عجز':'أوفر'))}${c.closing.amount?' '+fmt(c.closing.amount):''}</b></div>` : '';
   openModal(`<div class="hd"><h3>تقفيلة يوم ${E(d)}</h3><button class="btn ghost sm" id="mClose" type="button">✕</button></div>
@@ -9576,16 +9791,27 @@ function renderClosing(main){
   const pdf = main.querySelector('#tabPdfBtn'); if(pdf) pdf.remove();
   if(!main.querySelector('#clRoot')){
     main.innerHTML = skeleton(); bind();
-    if(!F.date){ F.date = todayStr(); const s = suggestion(F.date); if(s) F.vals.prevCapital = s.value; }
+    if(!F.date){ F.date = validDate(state.day) ? state.day : todayStr(); const s = suggestion(F.date); if(s) F.vals.prevCapital = s.value; }
     setInputs(true);
   }
   main.classList.remove('wide');
   refresh();
 }
 const _render = window.render;
+let _wasCl = false;
 window.render = function(){
   const r = _render.apply(this, arguments);
-  try{ if(state.user && state.user.role==='admin' && state.tab==='closing') renderClosing($('#main')); }catch(err){ console.error('closing', err); }
+  try{
+    if(state.user && state.user.role==='admin' && state.tab==='closing'){
+      const entering = !_wasCl; _wasCl = true;
+      // أول ما تدخل التبويب: يفتح تقفيلة اليوم المختار (state.day) — لو رجعت بالتاريخ ليوم قديم يفتحلك تقفيلته
+      if(entering && F.date && validDate(state.day) && F.date!==state.day){
+        if(!F.dirty || F._autoDirty) resetBlank(state.day);
+        else { const d = state.day; discardOk('تفتح تقفيلة يوم '+d).then(ok=>{ if(ok && state.tab==='closing'){ resetBlank(d); refresh(); } }); }
+      }
+      renderClosing($('#main'));
+    } else _wasCl = false;
+  }catch(err){ console.error('closing', err); }
   return r;
 };
 })();
