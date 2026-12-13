@@ -2899,7 +2899,7 @@ function renderSearch(main){
   }
 }
 
-/* ================= متابعة العملاء: (١) مش بياخدوا مننا  (٢) أخدوا ومتحصلش ================= */
+/* ================= متابعة العملاء: (١) مش بياخدوا مننا  (٢) سحبوا والتحصيل (اتحصّل / متحصلش / ميعاده لسه) ================= */
 const fu = { types:[], rep:'', from:'', to:'', showOff:false, d1:'', d2:'', ftype:'any', mode:'all', loading:false };
 function fuDays(){ return Object.assign({}, ss.allDays||{}, {[state.day]: state.dayData}); }
 function fuTake(r, keys){ let t = 0; for(let i=0;i<keys.length;i++) t += Number(r && r[keys[i]])||0; return t; }
@@ -2939,18 +2939,29 @@ function fuCompute1(){
   return {rows:out, from, to};
 }
 function fuCompute2(){
+  /* قاعدة التحصيل: اللي بيسحب يوم (د١) ميعاد تحصيله اليوم اللي بعده (د٢).
+     - اتحصّل بدري: الجزء من تحصيل يوم السحب نفسه اللي زاد عن آجل أمس (يعني ماينفعش يكون سداد لقديم، فهو من سحب اليوم ده).
+     - اتحصّل: بدري + تحصيل يوم الميعاد >= المسحوب.
+     - لسه ميعاده مجاش: يوم الميعاد أكبر من النهارده ولسه فيه باقي. */
   const days = fuDays(), r1 = days[fu.d1]||{}, r2 = days[fu.d2]||{};
   const keys = fu.ftype==='any' ? finKeys() : [fu.ftype];
+  const notYet = fu.d2 > todayStr();
   const nums = clientNumbers(), out = [];
   sortedClients().forEach(([id,c])=>{
     if(!matchesRep(c, fu.rep)) return;
     const a = r1[id]; if(!a) return;
     const took = fuTake(a, keys); if(took <= 0) return;
+    const early = Math.min(took, Math.max(0, (Number(a.collection)||0) - (Number(a.debtYesterday)||0)));
     const coll = Number((r2[id]||{}).collection)||0;
-    const rest = took - coll; if(rest <= 0.005) return;
-    out.push({id, c, num:nums[id], took, coll, rest, kind: coll <= 0.005 ? 'none' : 'part'});
+    const rest = Math.max(0, took - early - coll);
+    let kind;
+    if(rest <= 0.005) kind = 'done';
+    else if(notYet) kind = 'wait';
+    else kind = (early + coll) <= 0.005 ? 'none' : 'part';
+    out.push({id, c, num:nums[id], took, early, coll, rest, kind});
   });
-  out.sort((x,y)=> y.rest - x.rest || x.num - y.num);
+  const ord = {none:0, part:1, wait:2, done:3};
+  out.sort((x,y)=> ord[x.kind]-ord[y.kind] || y.rest - x.rest || x.num - y.num);
   return out;
 }
 function fuPaint1(){
@@ -3007,39 +3018,48 @@ function fuPaint2(){
   const el = $('#fuP2'); if(!el) return;
   const loaded = !!ss.allDays;
   const all = loaded ? fuCompute2() : [];
-  const rows = all.filter(r=> fu.mode==='all' || r.kind===fu.mode);
-  const sum = k => rows.reduce((t,r)=>t+r[k],0);
-  const nNone = all.filter(r=>r.kind==='none').length, nPart = all.length - nNone;
+  const isEarly = r => r.early > 0.005;
+  const rows = all.filter(r=> fu.mode==='all' || (fu.mode==='early' ? isEarly(r) : r.kind===fu.mode));
+  const sum = (k, f) => rows.filter(f||(()=>true)).reduce((t,r)=>t+r[k],0);
+  const cnt = k => all.filter(r=>r.kind===k).length;
+  const nEarly = all.filter(isEarly).length;
   const modeBtn = (m,l)=>`<button type="button" class="btn sm ${fu.mode===m?'primary':''}" data-fum="${m}">${l}</button>`;
+  const pill = r => r.kind==='done' ? '<span class="pill good">اتحصّل</span>'
+    : r.kind==='none' ? '<span class="pill danger">متحصلش</span>'
+    : r.kind==='part' ? '<span class="pill warn">جزء</span>'
+    : `<span class="pill neutral">ميعاده ${escapeHtml(fu.d2)}</span>`;
   el.innerHTML = `
-    <h2 style="margin:0 0 4px; font-size:18px">سحبوا ومتحصلش</h2>
-    <div style="color:var(--fg-dim); font-size:12.5px; margin-bottom:12px">اللي سحب في يوم، ولا اتحصّل منه المبلغ كله (أو جزء منه) في اليوم التاني.</div>
+    <h2 style="margin:0 0 4px; font-size:18px">سحبوا والتحصيل</h2>
+    <div style="color:var(--fg-dim); font-size:12.5px; margin-bottom:12px">اللي سحب في يوم، ميعاد تحصيله اليوم اللي بعده. هنا بتفرّق بين اللي اتحصّل، واللي لسه متحصلش، واللي ميعاده لسه مجاش.</div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); margin-bottom:10px">
       <div class="field"><label>يوم السحب</label><input type="date" id="fuD1" value="${escapeHtml(fu.d1)}"></div>
-      <div class="field"><label>يوم التحصيل</label><input type="date" id="fuD2" value="${escapeHtml(fu.d2)}"></div>
+      <div class="field"><label>يوم التحصيل (ميعاده)</label><input type="date" id="fuD2" value="${escapeHtml(fu.d2)}"></div>
       <div class="field"><label>الخانة</label><select id="fuFT"><option value="any" ${fu.ftype==='any'?'selected':''}>أي حاجة</option>
         ${finCols().map(([k,l])=>`<option value="${escapeHtml(k)}" ${fu.ftype===k?'selected':''}>${escapeHtml(l)}</option>`).join('')}</select></div>
     </div>
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px">
-      ${modeBtn('all','الكل ('+all.length+')')}${modeBtn('none','متحصلش خالص ('+nNone+')')}${modeBtn('part','اتحصّل جزء ('+nPart+')')}
+      ${modeBtn('all','الكل ('+all.length+')')}${modeBtn('done','اتحصّل ('+cnt('done')+')')}${modeBtn('none','متحصلش ('+cnt('none')+')')}${modeBtn('part','جزء ('+cnt('part')+')')}${modeBtn('wait','ميعاده لسه ('+cnt('wait')+')')}${modeBtn('early','حصّلوا نفس اليوم ('+nEarly+')')}
     </div>
     ${!loaded ? `<div class="preview-box warn">جارٍ تحميل الأيام...</div>` : `
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); margin-bottom:12px">
+      ${nEarly ? `<div class="preview-box warn" style="margin-bottom:12px"><b>${nEarly}</b> عميل اتحصّل منهم في نفس يوم السحب (${escapeHtml(fu.d1)}) بإجمالي <b class="tnum">${fmt(all.reduce((t,r)=>t+r.early,0))}</b> — المفروض التحصيل يكون يوم ${escapeHtml(fu.d2)}. بيتحسبوا مدفوعين، بس متعلّم عليهم.</div>` : ''}
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); margin-bottom:12px">
         <div class="stat"><div class="label">سحبوا</div><div class="val tnum">${fmt(sum('took'))}</div></div>
-        <div class="stat"><div class="label">اتحصّل</div><div class="val tnum">${fmt(sum('coll'))}</div></div>
-        <div class="stat"><div class="label">الباقي</div><div class="val tnum">${fmt(sum('rest'))}</div></div>
+        <div class="stat"><div class="label">اتحصّل</div><div class="val tnum">${fmt(sum('early')+sum('coll'))}</div></div>
+        <div class="stat"><div class="label">متأخر (الميعاد جه)</div><div class="val tnum">${fmt(sum('rest', r=>r.kind==='none'||r.kind==='part'))}</div></div>
+        <div class="stat"><div class="label">ميعاده لسه</div><div class="val tnum">${fmt(sum('rest', r=>r.kind==='wait'))}</div></div>
       </div>
       ${rows.length ? `<div class="tablewrap"><table>
-        <thead><tr><th>#</th><th>الاسم</th><th>المندوب</th><th>سحب</th><th>اتحصّل</th><th>الباقي</th><th>الحالة</th></tr></thead>
+        <thead><tr><th>#</th><th>الاسم</th><th>المندوب</th><th>سحب</th><th>حصّل نفس اليوم</th><th>حصّل يوم الميعاد</th><th>الباقي</th><th>الحالة</th></tr></thead>
         <tbody>${rows.map(r=>`<tr>
           <td class="tnum">${r.num}</td>
           <td class="name-cell">${escapeHtml(r.c.name)}</td>
           <td>${escapeHtml(fuRepName(r.c)) || '<span class="pill neutral">بدون</span>'}</td>
           <td class="tnum">${fmt(r.took)}</td>
+          <td class="tnum">${isEarly(r) ? `<span class="pill warn">${fmt(r.early)}</span>` : '—'}</td>
           <td class="tnum">${fmt(r.coll)}</td>
           <td class="tnum"><b>${fmt(r.rest)}</b></td>
-          <td>${r.kind==='none' ? '<span class="pill danger">متحصلش</span>' : '<span class="pill warn">جزء</span>'}</td></tr>`).join('')}</tbody></table></div>`
-        : `<div class="card"><div class="empty"><div class="ico">✅</div>مفيش حد عليه باقي من اللي سحبوه يوم ${escapeHtml(fu.d1)}.</div></div>`}`}`;
+          <td>${pill(r)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="card"><div class="empty"><div class="ico">✅</div>مفيش عملاء في التصنيف ده لسحب يوم ${escapeHtml(fu.d1)}.</div></div>`}`}`;
   $('#fuD1', el).onchange = e=>{ if(e.target.value){ fu.d1 = e.target.value; fu.d2 = shiftDate(fu.d1, 1); fuPaint2(); } };
   $('#fuD2', el).onchange = e=>{ if(e.target.value){ fu.d2 = e.target.value; fuPaint2(); } };
   $('#fuFT', el).onchange = e=>{ fu.ftype = e.target.value; fuPaint2(); };
@@ -3051,7 +3071,7 @@ function renderFollow(main){
   if(!fu.to){ fu.to = state.day; fu.from = shiftDate(state.day, -6); fu.d1 = shiftDate(state.day, -1); fu.d2 = state.day; }
   main.innerHTML = `
     <div class="topbar"><div><h1 class="display">متابعة العملاء</h1>
-      <div class="sub">مين مش بياخد مننا، ومين أخد ومتحصلش منه</div></div></div>
+      <div class="sub">مين مش بياخد مننا، ومين اتحصّل منه ومين لسه ومين ميعاده لسه مجاش</div></div></div>
     <div class="toolbar">
       <select class="sel-sm" id="fuRep" title="فلتر بالمندوب">${repFilterOptions(fu.rep)}</select>
       <button class="btn sm" id="fuReload">تحديث بيانات الأيام</button>
@@ -8831,8 +8851,7 @@ async function add(){
     QE.recent.unshift(id); QE.recent = QE.recent.filter((x,i,a)=>a.indexOf(x)===i).slice(0,7);
     QE.busy = false;               // التسجيلة الجاية متستناش تأكيد السيرفر على اللي قبلها
     note('', `⏳ بسجّل <b>${fmt(amt)}</b> ${E(sl)} على <span class="big">${E(nm)}</span>`);
-    refresh();
-    { const sr = $('#qeSearch'); if(sr){ sr.value = ''; QE.q = ''; sr.focus(); } }   // بعد التسجيل نرجع لخانة البحث على طول عشان الرقم اللي بعده
+    refresh(); inp.focus();
     p.then(()=>{ if(e.st==='unk'){ e.st = 'ok'; saveLog(); refresh(); } }).catch(()=>{});
     const ack = await withTimeout(p).catch(err=>err);
     if(ack==='ok'){
