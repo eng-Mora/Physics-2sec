@@ -2951,14 +2951,17 @@ function fuCompute2(){
     if(!matchesRep(c, fu.rep)) return;
     const a = r1[id]; if(!a) return;
     const took = fuTake(a, keys); if(took <= 0) return;
-    const early = Math.min(took, Math.max(0, (Number(a.collection)||0) - (Number(a.debtYesterday)||0)));
-    const coll = Number((r2[id]||{}).collection)||0;
+    /* عميل «تحصيل نفس اليوم»: ميعاده يوم السحب، وتحصيل اليوم ده بيتحسب لسحب اليوم الأول مش للآجل القديم.
+       تحصيل يوم د٢ بيغطي سحب د٢ الأول، والزيادة بس هي اللي تتحسب للمتأخر من د١. */
+    const same = !!c.sameDay, b = r2[id]||{};
+    const early = Math.min(took, Math.max(0, same ? Number(a.collection)||0 : (Number(a.collection)||0) - (Number(a.debtYesterday)||0)));
+    const coll = fu.d2 === fu.d1 ? 0 : Math.max(0, (Number(b.collection)||0) - (same ? fuTake(b, finKeys()) : 0));
     const rest = Math.max(0, took - early - coll);
     let kind;
     if(rest <= 0.005) kind = 'done';
-    else if(notYet) kind = 'wait';
+    else if(same ? fu.d1 >= todayStr() : notYet) kind = 'wait';
     else kind = (early + coll) <= 0.005 ? 'none' : 'part';
-    out.push({id, c, num:nums[id], took, early, coll, rest, kind});
+    out.push({id, c, num:nums[id], took, early, coll, rest, kind, same});
   });
   const ord = {none:0, part:1, wait:2, done:3};
   out.sort((x,y)=> ord[x.kind]-ord[y.kind] || y.rest - x.rest || x.num - y.num);
@@ -3019,6 +3022,7 @@ function fuPaint2(){
   const loaded = !!ss.allDays;
   const all = loaded ? fuCompute2() : [];
   const isEarly = r => r.early > 0.005;
+  const offSchedule = all.filter(r=>isEarly(r) && !r.same);
   const rows = all.filter(r=> fu.mode==='all' || (fu.mode==='early' ? isEarly(r) : r.kind===fu.mode));
   const sum = (k, f) => rows.filter(f||(()=>true)).reduce((t,r)=>t+r[k],0);
   const cnt = k => all.filter(r=>r.kind===k).length;
@@ -3027,10 +3031,10 @@ function fuPaint2(){
   const pill = r => r.kind==='done' ? '<span class="pill good">اتحصّل</span>'
     : r.kind==='none' ? '<span class="pill danger">متحصلش</span>'
     : r.kind==='part' ? '<span class="pill warn">جزء</span>'
-    : `<span class="pill neutral">ميعاده ${escapeHtml(fu.d2)}</span>`;
+    : `<span class="pill neutral">ميعاده ${escapeHtml(r.same ? fu.d1 : fu.d2)}</span>`;
   el.innerHTML = `
     <h2 style="margin:0 0 4px; font-size:18px">سحبوا والتحصيل</h2>
-    <div style="color:var(--fg-dim); font-size:12.5px; margin-bottom:12px">اللي سحب في يوم، ميعاد تحصيله اليوم اللي بعده. هنا بتفرّق بين اللي اتحصّل، واللي لسه متحصلش، واللي ميعاده لسه مجاش.</div>
+    <div style="color:var(--fg-dim); font-size:12.5px; margin-bottom:12px">اللي سحب في يوم، ميعاد تحصيله اليوم اللي بعده، إلا لو متعلّم عليه «نفس اليوم» من آخر خانة في الجدول. هنا بتفرّق بين اللي اتحصّل، واللي لسه متحصلش، واللي ميعاده لسه مجاش.</div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); margin-bottom:10px">
       <div class="field"><label>يوم السحب</label><input type="date" id="fuD1" value="${escapeHtml(fu.d1)}"></div>
       <div class="field"><label>يوم التحصيل (ميعاده)</label><input type="date" id="fuD2" value="${escapeHtml(fu.d2)}"></div>
@@ -3041,7 +3045,7 @@ function fuPaint2(){
       ${modeBtn('all','الكل ('+all.length+')')}${modeBtn('done','اتحصّل ('+cnt('done')+')')}${modeBtn('none','متحصلش ('+cnt('none')+')')}${modeBtn('part','جزء ('+cnt('part')+')')}${modeBtn('wait','ميعاده لسه ('+cnt('wait')+')')}${modeBtn('early','حصّلوا نفس اليوم ('+nEarly+')')}
     </div>
     ${!loaded ? `<div class="preview-box warn">جارٍ تحميل الأيام...</div>` : `
-      ${nEarly ? `<div class="preview-box warn" style="margin-bottom:12px"><b>${nEarly}</b> عميل اتحصّل منهم في نفس يوم السحب (${escapeHtml(fu.d1)}) بإجمالي <b class="tnum">${fmt(all.reduce((t,r)=>t+r.early,0))}</b> — المفروض التحصيل يكون يوم ${escapeHtml(fu.d2)}. بيتحسبوا مدفوعين، بس متعلّم عليهم.</div>` : ''}
+      ${offSchedule.length ? `<div class="preview-box warn" style="margin-bottom:12px"><b>${offSchedule.length}</b> عميل اتحصّل منهم في نفس يوم السحب (${escapeHtml(fu.d1)}) بإجمالي <b class="tnum">${fmt(offSchedule.reduce((t,r)=>t+r.early,0))}</b> — المفروض التحصيل يكون يوم ${escapeHtml(fu.d2)}. بيتحسبوا مدفوعين، بس متعلّم عليهم.</div>` : ''}
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); margin-bottom:12px">
         <div class="stat"><div class="label">سحبوا</div><div class="val tnum">${fmt(sum('took'))}</div></div>
         <div class="stat"><div class="label">اتحصّل</div><div class="val tnum">${fmt(sum('early')+sum('coll'))}</div></div>
@@ -3049,7 +3053,7 @@ function fuPaint2(){
         <div class="stat"><div class="label">ميعاده لسه</div><div class="val tnum">${fmt(sum('rest', r=>r.kind==='wait'))}</div></div>
       </div>
       ${rows.length ? `<div class="tablewrap"><table>
-        <thead><tr><th>#</th><th>الاسم</th><th>المندوب</th><th>سحب</th><th>حصّل نفس اليوم</th><th>حصّل يوم الميعاد</th><th>الباقي</th><th>الحالة</th></tr></thead>
+        <thead><tr><th>#</th><th>الاسم</th><th>المندوب</th><th>سحب</th><th>حصّل نفس اليوم</th><th>حصّل بعدها</th><th>الباقي</th><th>الحالة</th><th>ميعاد تحصيله</th></tr></thead>
         <tbody>${rows.map(r=>`<tr>
           <td class="tnum">${r.num}</td>
           <td class="name-cell">${escapeHtml(r.c.name)}</td>
@@ -3058,8 +3062,16 @@ function fuPaint2(){
           <td class="tnum">${isEarly(r) ? `<span class="pill warn">${fmt(r.early)}</span>` : '—'}</td>
           <td class="tnum">${fmt(r.coll)}</td>
           <td class="tnum"><b>${fmt(r.rest)}</b></td>
-          <td>${pill(r)}</td></tr>`).join('')}</tbody></table></div>`
+          <td>${pill(r)}</td>
+          <td><button type="button" class="btn sm ${r.same?'primary':''}" data-fusame="${escapeHtml(r.id)}" aria-pressed="${r.same}" title="اضغط لتغيير ميعاد تحصيل العميل">${r.same?'نفس اليوم':'تاني يوم'}</button></td></tr>`).join('')}</tbody></table></div>`
         : `<div class="card"><div class="empty"><div class="ico">✅</div>مفيش عملاء في التصنيف ده لسحب يوم ${escapeHtml(fu.d1)}.</div></div>`}`}`;
+  $$('[data-fusame]', el).forEach(b=> b.onclick = ()=>{
+    const id = b.dataset.fusame, c = state.clients[id]; if(!c || !state.db) return;
+    const next = !c.sameDay;
+    c.sameDay = next; fuPaint2();
+    state.db.ref('clients/'+id+'/sameDay').set(next || null)
+      .catch(err=>{ c.sameDay = !next; fuPaint2(); toast('متحفظش: '+err.message); });
+  });
   $('#fuD1', el).onchange = e=>{ if(e.target.value){ fu.d1 = e.target.value; fu.d2 = shiftDate(fu.d1, 1); fuPaint2(); } };
   $('#fuD2', el).onchange = e=>{ if(e.target.value){ fu.d2 = e.target.value; fuPaint2(); } };
   $('#fuFT', el).onchange = e=>{ fu.ftype = e.target.value; fuPaint2(); };
