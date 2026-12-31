@@ -9296,7 +9296,7 @@ const MASTERS = FIELDS.filter(f=>f.master).map(f=>f.k);
 const STATUS = {balanced:'متزنة', short:'عجز', over:'زيادة'};
 const q2 = x => Math.round((Number(x)||0)*100)/100;
 const blank = () => { const o = {suppliers:0}; FIELDS.forEach(f=>{ o[f.k] = 0; }); return o; };
-const F = {date:null, vals:blank(), owe:{}, liveBal:false, _sig:null, debtRaw:null, debtReady:false, debtErr:'', _debtDate:null, _debtOff:null, prevManual:false, loadedDate:null, dirty:false, saving:false, limit:31, msg:null, note:''};
+const F = {date:null, vals:blank(), owe:{}, liveBal:false, _sig:null, debtRaw:null, debtReady:false, debtErr:'', _debtDate:null, _debtOff:null, prevManual:false, loadedDate:null, dirty:false, saving:false, limit:31, msg:null, note:'', comItems:[]};
 
 /* ---------- الحسابات (بالقروش عشان مفيش أخطاء كسور عشرية، وكل بند بيتحسب مرة واحدة) ---------- */
 function calc(v){
@@ -9433,11 +9433,59 @@ function oweRows(){
 
 /* ---------- هيكل الصفحة (بيتبني مرة، وبعدها بنحدّث الأجزاء بس عشان الخانات متفقدش مكانها) ---------- */
 function fieldHtml(f){
-  const sg = f.sg ? `<span class="sg ${f.sg==='+'?'plus':'minus'}" title="${f.sg==='+'?'بيتجمع':'بيتخصم'}">${f.sg}</span>` : '';
+  const sg = f.k==='commission' ? '<button type="button" class="sg plus" id="clComBtn" title="إضافة عمولات الشركات" aria-label="إضافة عمولات الشركات" style="border:0;cursor:pointer;font:inherit;font-weight:800;min-width:28px;min-height:28px">+</button>'
+    : f.sg ? `<span class="sg ${f.sg==='+'?'plus':'minus'}" title="${f.sg==='+'?'بيتجمع':'بيتخصم'}">${f.sg}</span>` : '';
   const lock = f.auto ? '<span title="بيتسحب لوحده من اليومية">🔒</span>' : '';
   return `<div class="field cl-f"><label for="cl_${f.k}">${E(f.l)}${sg}${lock}</label>
     <input id="cl_${f.k}" ${f.auto?'readonly tabindex="-1"':`data-k="${f.k}"`} data-neg="${f.neg?1:0}" type="text" inputmode="decimal" autocomplete="off" dir="ltr" placeholder="0">
     ${f.k==='prevCapital' ? '<div class="cl-hint" id="clPrevHint"></div>' : ''}${f.k==='market' ? '<div class="cl-hint" id="clMarketHint"></div>' : ''}</div>`;
+}
+/* ---------- عمولات الشركات: جدول (الشركة · العمولة) ومجموعه بينزل في خانة العمولة ---------- */
+const comClean = list => Object.values(list||{}).filter(Boolean).map(x=>({name:String(x.name||'').trim(), amt:q2(x.amt)})).filter(x=>x.name||x.amt);
+/* لو الخانة اتعدلت بالإيد والمجموع مبقاش مطابق، الفرق بيتحط في سطر لوحده عشان مفيش مبلغ يضيع */
+function comRows(){
+  const rows = comClean(F.comItems), diff = q2(F.vals.commission - rows.reduce((t,x)=>t+x.amt,0));
+  if(diff) rows.push({name: rows.length ? 'إضافة يدوية' : '', amt:diff});
+  return rows;
+}
+function openComModal(){
+  const date = F.date;
+  const row = x => `<tr><td><input class="com-nm" type="text" autocomplete="off" placeholder="اسم الشركة" value="${E(x.name)}" style="width:100%"></td>
+    <td><input class="com-am" data-neg="1" type="text" inputmode="decimal" autocomplete="off" dir="ltr" placeholder="0" value="${toText(x.amt)}" style="width:100%"></td>
+    <td><button type="button" class="btn sm danger com-del" aria-label="حذف السطر">✕</button></td></tr>`;
+  const start = comRows(); if(!start.length) start.push({name:'', amt:0});
+  openModal(`<div class="hd"><h3>عمولات الشركات</h3><button class="btn ghost sm" id="mClose" type="button">✕</button></div>
+    <div class="bd"><div class="tablewrap"><table class="cl-table"><thead><tr><th>اسم الشركة</th><th>العمولة</th><th></th></tr></thead>
+      <tbody id="comBody">${start.map(row).join('')}</tbody>
+      <tfoot><tr><td>الإجمالي</td><td class="tnum" id="comTot">0</td><td></td></tr></tfoot></table></div>
+      <button type="button" class="btn sm" id="comAdd" style="margin-top:10px">+ شركة</button></div>
+    <div class="ft"><button class="btn" id="comCancel" type="button">إلغاء</button><button class="btn primary" id="comSave" type="button">حفظ</button></div>`, ()=>{
+    const body = $('#comBody');
+    const read = () => [...body.rows].map(tr=>({name:tr.querySelector('.com-nm').value, amt:valOf(parseRaw(tr.querySelector('.com-am').value, true))}));
+    const total = () => q2(read().reduce((t,x)=>t+x.amt,0));
+    const paint = () => { $('#comTot').textContent = fmt(total()); };
+    const add = () => { body.insertAdjacentHTML('beforeend', row({name:'', amt:0})); body.lastElementChild.querySelector('.com-nm').focus(); };
+    const done = () => {
+      if(F.date!==date) return closeModal();
+      F.comItems = comClean(read()); F.vals.commission = total();
+      F.dirty = true; F._autoDirty = false; F.msg = null;
+      closeModal(); setInputs(true); renderLive();
+    };
+    body.addEventListener('input', e=>{ if(e.target.classList.contains('com-am')) onNumInput(e.target); paint(); });
+    body.addEventListener('click', e=>{ const b = e.target.closest('.com-del'); if(!b) return; b.closest('tr').remove(); if(!body.rows.length) add(); paint(); });
+    body.addEventListener('keydown', e=>{
+      if(e.key!=='Enter' || e.target.tagName!=='INPUT') return;
+      e.preventDefault();
+      const tr = e.target.closest('tr');
+      if(e.target.classList.contains('com-nm')) tr.querySelector('.com-am').focus();
+      else if(tr.nextElementSibling) tr.nextElementSibling.querySelector('.com-nm').focus();
+      else add();
+    });
+    $('#comAdd').onclick = add;
+    $('#comSave').onclick = done;
+    $('#mClose').onclick = $('#comCancel').onclick = closeModal;
+    paint();
+  });
 }
 function skeleton(){
   return `<div id="clRoot" class="cl-root">
@@ -9498,6 +9546,7 @@ function bind(){
     if(n) n.focus(); else e.target.blur();
   });
   $('#clRoot').addEventListener('click', e=>{
+    if(e.target.id==='clComBtn'){ e.preventDefault(); openComModal(); return; }
     if(e.target.id==='clUseSug'){ const s = suggestion(F.date); if(!s) return; F.vals.prevCapital = s.value; F.prevManual = false; F.dirty = true; F._autoDirty = false; setInputs(true); renderLive(); return; }
     if(e.target.id==='clLive'){ F._autoDirty = false; F.liveBal = !F.liveBal; if(F.liveBal) F.dirty = true; else F._noAuto = true; F._sig = null; renderLive(); return; }
     const m = e.target.closest('#clMore'); if(m){ F.limit += 31; renderHistory(); return; }
@@ -9626,7 +9675,7 @@ function refresh(){
 /* ---------- فتح / جديد / تغيير التاريخ ---------- */
 function loadInto(d){
   const c = closings()[d]; if(!c) return;
-  F.date = d; F.vals = recVals(c, d); F.note = c.note || '';
+  F.date = d; F.vals = recVals(c, d); F.note = c.note || ''; F.comItems = comClean(c.comItems);
   F.owe = {}; Object.entries(c.owe||{}).forEach(([id,x])=>{ F.owe[id] = q2(x && x.col); });
   F.liveBal = false; F._noAuto = false;
   const s = suggestion(d);
@@ -9635,7 +9684,7 @@ function loadInto(d){
   setInputs(true); renderLive(); renderHistory();
 }
 function resetBlank(date){
-  F.date = date; F.vals = blank(); F.note = ''; F.owe = {}; F.liveBal = false; F.prevManual = false; F.loadedDate = null; F.dirty = false; F._autoDirty = false; F._noAuto = false; F.msg = null; F._sig = null;
+  F.date = date; F.vals = blank(); F.note = ''; F.comItems = []; F.owe = {}; F.liveBal = false; F.prevManual = false; F.loadedDate = null; F.dirty = false; F._autoDirty = false; F._noAuto = false; F.msg = null; F._sig = null;
 }
 async function discardOk(what){ return !F.dirty || !!F._autoDirty || await askConfirm('فيه أرقام مكتوبة لسه متحفظتش. لو كملت هتضيع — '+what+'؟'); }
 const addDay = (d,n) => new Date(Date.parse(d+'T00:00:00Z') + n*86400000).toISOString().slice(0,10);
@@ -9725,6 +9774,8 @@ async function save(){
   // نفس مفاتيح راس المال القديم
   up[base+'/capital'] = nz(r.newCapital);
   up[base+'/commission'] = nz(F.vals.commission);
+  const comList = F.comItems.length ? comRows() : [];
+  up[base+'/comItems'] = comList.length ? comList : null;
   MASTERS.forEach(k=>{ up[base+'/'+k+'/collect'] = nz(F.vals[k]); });
   up[base+'/closing'] = {status: r.status==='balanced' ? 'ok' : r.status, amount: Math.abs(r.diff), t:now};
   // مفاتيح جديدة جنبهم
