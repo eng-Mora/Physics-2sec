@@ -1517,6 +1517,7 @@ function renderLedger(main){
             <button class="tile" id="moveDayBtn" title="نقل بيانات اليوم ده ليوم تاني (أي تاريخ) وتصفير اليوم الحالي"><i>⇄</i><span>نقل اليوم</span></button>
             <button class="tile danger" id="zeroBtnL"><i>⌀</i><span>تصفير</span></button>
             <button class="tile danger" id="delDayBtn" title="مسح اليوم بالكامل (لو فتحته بالغلط)"><i>🗑</i><span>حذف اليوم</span></button>
+            ${state.user && state.user.role==='admin' ? '<button class="tile wide" id="warnBtnL" title="العملاء اللي تحصيلهم أقل من النسبة المطلوبة"><i>⚠</i><span>التحذيرات</span></button>' : ''}
           </div>
         </section>
 
@@ -1613,6 +1614,7 @@ function renderLedger(main){
   $('#amanUpBtn').onclick = ()=>{ if(editLockBlock('aman','امان')) return; openAmanUpload(); };
   $('#drawUpBtn').onclick = ()=>{ const f=state.editField; if(f && !MACHINE_TYPES.some(x=>x[0]===f)) return toast('التعديلات مفعّلة على «'+editFieldLabel(f)+'» بس — سحب المكن مقفول'); openDrawUpload(); };
   $('#cashUpBtn').onclick = ()=>{ if(editLockBlock('cash','الكاش')) return; openCashUpload(); };
+  { const wb = $('#warnBtnL'); if(wb) wb.onclick = ()=>guardPending(()=>{ state.tab = 'warnings'; render(); }); }
   { const tb = $('#typesBtnL'); if(tb) tb.onclick = ()=>guardPending(openTypesModal); }
   $('#zeroBtnL').onclick = ()=>{ if(dayLockBlock('التصفير') || editLockAny('التصفير')) return; openZeroModal(repF); };
   $('#delDayBtn').onclick = ()=>{ if(dayLockBlock('حذف اليوم') || editLockAny('حذف اليوم')) return; deleteDay(); };
@@ -10061,14 +10063,15 @@ window.render = function(){
       : !hasColl ? 'لسه مفيش تحصيل مترصّد في اليوم ده، فالكل هيظهر 0%.'
       : !list.length ? 'مفيش حد تحت النسبة المطلوبة.' : '';
     const title = `${list.length} تحت ${pct}% من ${W.cfg.base==='all' ? 'أي أساس من التلاتة' : BASES[W.cfg.base]}`;
-    const head = ['#','الاسم','المندوب','اتحصل منه','المديونية اللي عليه'];
-    keys.forEach(k=>head.push(BASES[k], 'نسبة التحصيل', 'ناقص'));
+    const head = [['#','num'],['الاسم','nm'],['المندوب','rep'],['اتحصل منه','coll'],['المديونية اللي عليه','owed']];
+    keys.forEach(k=>head.push([BASES[k],'b-'+k], ['نسبة التحصيل','b-'+k], ['ناقص','b-'+k]));
+    const ratio = f=>({v:pc(f.ratio), c:f.ratio<pct/2 ? 'low' : 'mid'});
     const rows = list.map(x=>{
       const r = [x.num, escapeHtml(x.name), escapeHtml(x.rep||'—'), fmt(x.coll), fmt(x.owed)];
-      keys.forEach(k=>{ const f = x.fails.find(v=>v.k===k); r.push(...(f ? [fmt(f.base), pc(f.ratio), fmt(f.need)] : ['—','—','—'])); });
-      return r;
+      keys.forEach(k=>{ const f = x.fails.find(v=>v.k===k); r.push(...(f ? [fmt(f.base), ratio(f), {v:fmt(f.need), c:'need'}] : ['—','—','—'])); });
+      return r.map((c,i)=>{ const o = typeof c==='object' ? c : {v:c, c:''}; return {v:o.v, c:(head[i][1]+' '+o.c).trim()}; });
     });
-    const table = rows.length ? `<table class="dw-table"><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+    const table = rows.length ? `<table class="dw-table"><thead><tr>${head.map(([h,c])=>`<th class="${c}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td class="${c.c}">${c.v}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
     return {title, note, table};
   }
 
@@ -10085,6 +10088,17 @@ th,td{border:1px solid #ccc; padding:4px 6px; text-align:center}
 thead{display:table-header-group}
 tr{page-break-inside:avoid}
 ${window.PDF_SOFT_CSS_Z||''}
+h1{color:#9b2c2c; border-bottom-color:#e8a0a0}
+.dw-table th{background:#7a3b3b; color:#fff; border-color:#7a3b3b}
+.dw-table td.nm{font-weight:700; text-align:right}
+.dw-table th.coll{background:#2f7d55} .dw-table td.coll{background:#dff2e6; color:#1f6b43; font-weight:700}
+.dw-table th.owed{background:#b4641c} .dw-table td.owed{background:#fdebd6; color:#8a4a10; font-weight:700}
+.dw-table th.b-drawn{background:#8a6d10} .dw-table td.b-drawn{background:#fef6d8}
+.dw-table th.b-aagel{background:#6b4c9a} .dw-table td.b-aagel{background:#efe8f8}
+.dw-table th.b-newDebt{background:#2f5f93} .dw-table td.b-newDebt{background:#e6f1fb}
+.dw-table td.mid{background:#ffd9a8; color:#7a3f00; font-weight:800}
+.dw-table td.low{background:#f6b9b4; color:#8c1d18; font-weight:800}
+.dw-table td.need{color:#b3261e; font-weight:800}
 </style></head><body><h1>التحذيرات — يوم ${state.day}</h1><div>${escapeHtml(rp.title+rep)}</div><div>${escapeHtml(rp.note)}</div>${rp.table}</body></html>`;
     const win = window.open('', '_blank');
     if(!win) return toast('المتصفح منع فتح النافذة — اسمح بالنوافذ المنبثقة وجرب تاني');
