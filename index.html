@@ -2900,7 +2900,7 @@ function renderSearch(main){
 }
 
 /* ================= متابعة العملاء: (١) مش بياخدوا مننا  (٢) سحبوا والتحصيل (اتحصّل / متحصلش / ميعاده لسه) ================= */
-const fu = { types:[], rep:'', from:'', to:'', showOff:false, d1:'', d2:'', ftype:'any', mode:'all', loading:false };
+const fu = { types:[], rep:'', from:'', to:'', showOff:false, d1:'', d2:'', ftype:'any', mode:'all', view:'', loading:false };
 function fuDays(){ return Object.assign({}, ss.allDays||{}, {[state.day]: state.dayData}); }
 function fuTake(r, keys){ let t = 0; for(let i=0;i<keys.length;i++) t += Number(r && r[keys[i]])||0; return t; }
 function fuRepName(c){ return c.rep && state.reps[c.rep] ? state.reps[c.rep].name : ''; }
@@ -3088,10 +3088,15 @@ function renderFollow(main){
       <select class="sel-sm" id="fuRep" title="فلتر بالمندوب">${repFilterOptions(fu.rep)}</select>
       <button class="btn sm" id="fuReload">تحديث بيانات الأيام</button>
     </div>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr)); gap:16px; align-items:start">
-      <div class="card pad" id="fuP1"></div>
-      <div class="card pad" id="fuP2"></div>
-    </div>`;
+    ${fu.view==='1' || fu.view==='2' ? `
+    <button type="button" class="btn sm" id="fuBack" style="margin-bottom:12px">→ رجوع</button>
+    <div class="card pad" id="fuP${fu.view}"></div>` : `
+    <div style="display:flex; flex-wrap:wrap; gap:18px; justify-content:center; align-items:center; min-height:50vh">
+      <button type="button" class="btn primary" data-fuv="1" style="width:min(100%,300px); min-height:130px; justify-content:center; font-size:20px">ناس مش بتسحب مننا</button>
+      <button type="button" class="btn primary" data-fuv="2" style="width:min(100%,300px); min-height:130px; justify-content:center; font-size:20px">سحبوا والتحصيل</button>
+    </div>`}`;
+  $$('[data-fuv]', main).forEach(b=> b.onclick = ()=>{ fu.view = b.dataset.fuv; renderFollow(main); });
+  const back = $('#fuBack', main); if(back) back.onclick = ()=>{ fu.view = ''; renderFollow(main); };
   $('#fuRep').onchange = e=>{ fu.rep = e.target.value; fuPaint(); };
   $('#fuReload').onclick = ()=>fuLoad(true);
   fuPaint();
