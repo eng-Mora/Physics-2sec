@@ -9296,7 +9296,7 @@ const MASTERS = FIELDS.filter(f=>f.master).map(f=>f.k);
 const STATUS = {balanced:'متزنة', short:'عجز', over:'زيادة'};
 const q2 = x => Math.round((Number(x)||0)*100)/100;
 const blank = () => { const o = {suppliers:0}; FIELDS.forEach(f=>{ o[f.k] = 0; }); return o; };
-const F = {date:null, vals:blank(), owe:{}, liveBal:false, _sig:null, debtRaw:null, debtReady:false, debtErr:'', _debtDate:null, _debtOff:null, prevManual:false, loadedDate:null, dirty:false, saving:false, limit:31, msg:null, note:'', comItems:[]};
+const F = {date:null, vals:blank(), owe:{}, liveBal:false, _sig:null, debtRaw:null, debtReady:false, debtErr:'', _debtDate:null, _debtOff:null, prevManual:false, loadedDate:null, dirty:false, saving:false, limit:31, msg:null, note:'', items:{}};
 
 /* ---------- الحسابات (بالقروش عشان مفيش أخطاء كسور عشرية، وكل بند بيتحسب مرة واحدة) ---------- */
 function calc(v){
@@ -9433,7 +9433,7 @@ function oweRows(){
 
 /* ---------- هيكل الصفحة (بيتبني مرة، وبعدها بنحدّث الأجزاء بس عشان الخانات متفقدش مكانها) ---------- */
 function fieldHtml(f){
-  const sg = f.k==='commission' ? '<button type="button" class="sg plus" id="clComBtn" title="إضافة عمولات الشركات" aria-label="إضافة عمولات الشركات" style="border:0;cursor:pointer;font:inherit;font-weight:800;min-width:28px;min-height:28px">+</button>'
+  const sg = hasItems(f.k) ? `<button type="button" class="sg plus" data-items="${f.k}" title="إضافة بالشركات" aria-label="إضافة بالشركات: ${E(f.l)}" style="border:0;cursor:pointer;font:inherit;font-weight:800;min-width:28px;min-height:28px">+</button>`
     : f.sg ? `<span class="sg ${f.sg==='+'?'plus':'minus'}" title="${f.sg==='+'?'بيتجمع':'بيتخصم'}">${f.sg}</span>` : '';
   const lock = f.auto ? '<span title="بيتسحب لوحده من اليومية">🔒</span>' : '';
   return `<div class="field cl-f"><label for="cl_${f.k}">${E(f.l)}${sg}${lock}</label>
@@ -9441,21 +9441,27 @@ function fieldHtml(f){
     ${f.k==='prevCapital' ? '<div class="cl-hint" id="clPrevHint"></div>' : ''}${f.k==='market' ? '<div class="cl-hint" id="clMarketHint"></div>' : ''}</div>`;
 }
 /* ---------- عمولات الشركات: جدول (الشركة · العمولة) ومجموعه بينزل في خانة العمولة ---------- */
+const ITEM_KEYS = ['commission', ...MASTERS.filter(k=>k!=='market'), 'pending'];
+const hasItems = k => ITEM_KEYS.includes(k);
+const itemsSum = list => q2((list||[]).reduce((t,x)=>t+x.amt,0));
+const loadItems = c => { const o = {}; ITEM_KEYS.forEach(k=>{ o[k] = comClean((c.items||{})[k] || (k==='commission' ? c.comItems : null)); }); return o; };
 const comClean = list => Object.values(list||{}).filter(Boolean).map(x=>({name:String(x.name||'').trim(), amt:q2(x.amt)})).filter(x=>x.name||x.amt);
 /* لو الخانة اتعدلت بالإيد والمجموع مبقاش مطابق، الفرق بيتحط في سطر لوحده عشان مفيش مبلغ يضيع */
-function comRows(){
-  const rows = comClean(F.comItems), diff = q2(F.vals.commission - rows.reduce((t,x)=>t+x.amt,0));
+function comRows(k){
+  const rows = comClean(F.items[k]);
+  const diff = q2(F.vals[k] - itemsSum(rows));
   if(diff) rows.push({name: rows.length ? 'إضافة يدوية' : '', amt:diff});
   return rows;
 }
-function openComModal(){
-  const date = F.date;
+function openComModal(k){
+  const date = F.date, isCom = k==='commission', col = isCom ? 'العمولة' : 'إيداع';
+  const title = isCom ? 'عمولات الشركات' : 'إيداعات — ' + FIELDS.find(f=>f.k===k).l;
   const row = x => `<tr><td><input class="com-nm" type="text" autocomplete="off" placeholder="اسم الشركة" value="${E(x.name)}" style="width:100%"></td>
     <td><input class="com-am" data-neg="1" type="text" inputmode="decimal" autocomplete="off" dir="ltr" placeholder="0" value="${toText(x.amt)}" style="width:100%"></td>
     <td><button type="button" class="btn sm danger com-del" aria-label="حذف السطر">✕</button></td></tr>`;
-  const start = comRows(); if(!start.length) start.push({name:'', amt:0});
-  openModal(`<div class="hd"><h3>عمولات الشركات</h3><button class="btn ghost sm" id="mClose" type="button">✕</button></div>
-    <div class="bd"><div class="tablewrap"><table class="cl-table"><thead><tr><th>اسم الشركة</th><th>العمولة</th><th></th></tr></thead>
+  const start = comRows(k); if(!start.length) start.push({name:'', amt:0});
+  openModal(`<div class="hd"><h3>${E(title)}</h3><button class="btn ghost sm" id="mClose" type="button">✕</button></div>
+    <div class="bd"><div class="tablewrap"><table class="cl-table"><thead><tr><th>اسم الشركة</th><th>${col}</th><th></th></tr></thead>
       <tbody id="comBody">${start.map(row).join('')}</tbody>
       <tfoot><tr><td>الإجمالي</td><td class="tnum" id="comTot">0</td><td></td></tr></tfoot></table></div>
       <button type="button" class="btn sm" id="comAdd" style="margin-top:10px">+ شركة</button></div>
@@ -9467,7 +9473,8 @@ function openComModal(){
     const add = () => { body.insertAdjacentHTML('beforeend', row({name:'', amt:0})); body.lastElementChild.querySelector('.com-nm').focus(); };
     const done = () => {
       if(F.date!==date) return closeModal();
-      F.comItems = comClean(read()); F.vals.commission = total();
+      F.items[k] = comClean(read());
+      F.vals[k] = total();
       F.dirty = true; F._autoDirty = false; F.msg = null;
       closeModal(); setInputs(true); renderLive();
     };
@@ -9546,7 +9553,7 @@ function bind(){
     if(n) n.focus(); else e.target.blur();
   });
   $('#clRoot').addEventListener('click', e=>{
-    if(e.target.id==='clComBtn'){ e.preventDefault(); openComModal(); return; }
+    if(e.target.dataset && e.target.dataset.items){ e.preventDefault(); openComModal(e.target.dataset.items); return; }
     if(e.target.id==='clUseSug'){ const s = suggestion(F.date); if(!s) return; F.vals.prevCapital = s.value; F.prevManual = false; F.dirty = true; F._autoDirty = false; setInputs(true); renderLive(); return; }
     if(e.target.id==='clLive'){ F._autoDirty = false; F.liveBal = !F.liveBal; if(F.liveBal) F.dirty = true; else F._noAuto = true; F._sig = null; renderLive(); return; }
     const m = e.target.closest('#clMore'); if(m){ F.limit += 31; renderHistory(); return; }
@@ -9675,7 +9682,7 @@ function refresh(){
 /* ---------- فتح / جديد / تغيير التاريخ ---------- */
 function loadInto(d){
   const c = closings()[d]; if(!c) return;
-  F.date = d; F.vals = recVals(c, d); F.note = c.note || ''; F.comItems = comClean(c.comItems);
+  F.date = d; F.vals = recVals(c, d); F.note = c.note || ''; F.items = loadItems(c);
   F.owe = {}; Object.entries(c.owe||{}).forEach(([id,x])=>{ F.owe[id] = q2(x && x.col); });
   F.liveBal = false; F._noAuto = false;
   const s = suggestion(d);
@@ -9684,7 +9691,7 @@ function loadInto(d){
   setInputs(true); renderLive(); renderHistory();
 }
 function resetBlank(date){
-  F.date = date; F.vals = blank(); F.note = ''; F.comItems = []; F.owe = {}; F.liveBal = false; F.prevManual = false; F.loadedDate = null; F.dirty = false; F._autoDirty = false; F._noAuto = false; F.msg = null; F._sig = null;
+  F.date = date; F.vals = blank(); F.note = ''; F.items = loadItems({}); F.owe = {}; F.liveBal = false; F.prevManual = false; F.loadedDate = null; F.dirty = false; F._autoDirty = false; F._noAuto = false; F.msg = null; F._sig = null;
 }
 async function discardOk(what){ return !F.dirty || !!F._autoDirty || await askConfirm('فيه أرقام مكتوبة لسه متحفظتش. لو كملت هتضيع — '+what+'؟'); }
 const addDay = (d,n) => new Date(Date.parse(d+'T00:00:00Z') + n*86400000).toISOString().slice(0,10);
@@ -9774,8 +9781,8 @@ async function save(){
   // نفس مفاتيح راس المال القديم
   up[base+'/capital'] = nz(r.newCapital);
   up[base+'/commission'] = nz(F.vals.commission);
-  const comList = F.comItems.length ? comRows() : [];
-  up[base+'/comItems'] = comList.length ? comList : null;
+  ITEM_KEYS.forEach(k=>{ const list = (F.items[k]||[]).length ? comRows(k) : []; up[base+'/items/'+k] = list.length ? list : null; });
+  up[base+'/comItems'] = null;
   MASTERS.forEach(k=>{ up[base+'/'+k+'/collect'] = nz(F.vals[k]); });
   up[base+'/closing'] = {status: r.status==='balanced' ? 'ok' : r.status, amount: Math.abs(r.diff), t:now};
   // مفاتيح جديدة جنبهم
@@ -9800,6 +9807,16 @@ async function save(){
 
 
 /* ---------- تنزيل PDF (نفس أسلوب باقي التطبيق: نافذة طباعة نظيفة → «حفظ كـ PDF») ---------- */
+/* جداول الشركات في الـ PDF: جدول لكل خانة فيها سطور */
+function pdfItems(items){
+  const out = ITEM_KEYS.map(k=>{
+    const list = (items||{})[k] || []; if(!list.length) return '';
+    const isCom = k==='commission', label = FIELDS.find(f=>f.k===k).l;
+    return `<table style="margin-bottom:12px; page-break-inside:avoid"><thead><tr><th colspan="2">${E(isCom ? 'عمولات الشركات' : 'إيداعات — '+label)}</th></tr><tr><th>اسم الشركة</th><th>${isCom ? 'العمولة' : 'إيداع'}</th></tr></thead>
+<tbody>${list.map(x=>`<tr><td class="nm">${E(x.name||'—')}</td><td>${fmt(x.amt)}</td></tr>`).join('')}<tr><td class="nm">الإجمالي</td><td><b>${fmt(itemsSum(list))}</b></td></tr></tbody></table>`;
+  }).join('');
+  return out ? '<h2>تفاصيل الشركات</h2>'+out : '';
+}
 function pdfHtml(D){
   const v = D.vals, r = D.r, n = x => x ? fmt(x) : '<span class="z">—</span>';
   const stCls = r.status==='balanced' ? 'pos' : (r.status==='short' ? 'neg' : 'warn');
@@ -9856,6 +9873,7 @@ ${window.PDF_SOFT_CSS_Z}
 <div><span>إجمالي الأرصدة</span><span>${fmt(r.totalBalances)}</span></div>
 <div><span>الفرق (رأس المال الجديد − إجمالي الأرصدة)</span><span class="${dCls}">${fmt(r.diff)}</span></div>
 <div><span>حالة التقفيلة</span><span class="${stCls}">${STATUS[r.status]}${r.diff?' '+fmt(Math.abs(r.diff)):''}</span></div></div>
+${pdfItems(D.items)}
 ${D.note ? `<h2>ملاحظات</h2><div class="note">${E(D.note)}</div>` : ''}
 <h2>الفلوس اللي علينا — الموردين</h2>
 <table><thead><tr><th>المورد</th><th>الفلوس بتاعته</th>${D.owe.some(x=>x.col)?'<th>التحصيل</th>':''}<th>الصافي</th></tr></thead>
@@ -9886,13 +9904,14 @@ function pdfForm(){      // اللي على الشاشة دلوقتي (حتى ل
   if(FIELDS.every(f=>f.auto || !F.vals[f.k]) && !Object.values(F.owe).some(v=>q2(v))) return toast('مفيش أرقام تتطبع — اكتب بيانات التقفيلة الأول');
   const rows = oweRows(), vals = Object.assign({}, F.vals, {market:calcDebt(), suppliers:q2(rows.reduce((t,x)=>t+x.net,0))});
   const c = F.loadedDate && closings()[F.loadedDate];
-  openPrint(pdfHtml({date:F.date, note:F.note, vals, owe:oweList(rows), r:calc(vals), unsaved: !F.loadedDate || F.dirty,
+  const items = {}; ITEM_KEYS.forEach(k=>{ items[k] = (F.items[k]||[]).length ? comRows(k) : []; });
+  openPrint(pdfHtml({date:F.date, note:F.note, items, vals, owe:oweList(rows), r:calc(vals), unsaved: !F.loadedDate || F.dirty,
     meta: c && !F.dirty && c.updatedAt ? 'آخر تعديل '+when(c.updatedAt)+(c.byName?' بواسطة '+c.byName:'') : ''}));
 }
 function pdfSaved(d){    // تقفيلة محفوظة من السجل
   const c = closings()[d]; if(!c) return;
   const vals = recVals(c, d);
-  openPrint(pdfHtml({date:d, note:c.note||'', vals, owe:recOweList(c, d), r:calc(vals), unsaved:false, meta: c.updatedAt ? 'آخر تعديل '+when(c.updatedAt)+(c.byName?' بواسطة '+c.byName:'') : ''}));
+  openPrint(pdfHtml({date:d, note:c.note||'', items:loadItems(c), vals, owe:recOweList(c, d), r:calc(vals), unsaved:false, meta: c.updatedAt ? 'آخر تعديل '+when(c.updatedAt)+(c.byName?' بواسطة '+c.byName:'') : ''}));
 }
 
 /* ---------- التفاصيل والحذف ---------- */
