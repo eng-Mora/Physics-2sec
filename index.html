@@ -1485,8 +1485,9 @@ function renderLedger(main){
           <div class="sp-title">العملاء والترحيل</div>
           <div class="tile-grid">
             <button class="tile accent" id="addClientLedger"><i>＋</i><span>عميل جديد</span></button>
-            <button class="tile" id="carryBtn"><i>⏭</i><span>ترحيل المديونية لليوم التالي</span></button>
             <button class="tile" id="cascadeBtn" title="بعد ما تصلّح يوم قديم: يحدّث آجل أمس في كل الأيام اللي بعده بالترتيب"><i>⏩</i><span>تحديث الأيام اللي بعد اليوم ده</span></button>
+            <button class="tile wide" id="carryBtn"><i>⏭</i><span>ترحيل المديونية لليوم التالي</span></button>
+            ${state.user && state.user.role==='admin' ? '<button class="tile wide" id="warnBtnL" title="العملاء اللي تحصيلهم أقل من النسبة المطلوبة"><i>⚠</i><span>التحذيرات</span></button>' : ''}
             <button class="tile wide ${state.onlyDrawn?'on':''}" id="onlyDrawnBtn" title="إظهار العملاء اللي عملوا مسحوبات في اليوم ده بس"><i>${state.onlyDrawn?'✓':'◔'}</i><span>اللي عملوا مسحوبات بس</span></button>
           </div>
         </section>
@@ -1517,7 +1518,6 @@ function renderLedger(main){
             <button class="tile" id="moveDayBtn" title="نقل بيانات اليوم ده ليوم تاني (أي تاريخ) وتصفير اليوم الحالي"><i>⇄</i><span>نقل اليوم</span></button>
             <button class="tile danger" id="zeroBtnL"><i>⌀</i><span>تصفير</span></button>
             <button class="tile danger" id="delDayBtn" title="مسح اليوم بالكامل (لو فتحته بالغلط)"><i>🗑</i><span>حذف اليوم</span></button>
-            ${state.user && state.user.role==='admin' ? '<button class="tile wide" id="warnBtnL" title="العملاء اللي تحصيلهم أقل من النسبة المطلوبة"><i>⚠</i><span>التحذيرات</span></button>' : ''}
           </div>
         </section>
 
