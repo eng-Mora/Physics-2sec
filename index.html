@@ -3078,6 +3078,49 @@ function fuPaint2(){
   $$('[data-fum]', el).forEach(b=> b.onclick = ()=>{ fu.mode = b.dataset.fum; fuPaint2(); });
 }
 function fuPaint(){ fuPaint1(); fuPaint2(); }
+/* PDF للقسم المفتوح بنفس الفلاتر اللي على الشاشة */
+function fuPdf(){
+  if(!ss.allDays || fu.loading) return toast('استنى لما الأيام تتحمل');
+  const rep = c => escapeHtml(fuRepName(c) || 'بدون');
+  let title, meta, head, body, foot = '';
+  if(fu.view==='1'){
+    const res = fuCompute1();
+    title = 'ناس مش بتسحب مننا';
+    meta = `من ${res.from} إلى ${res.to} — ${fu.types.length ? fu.types.map(tLabel).join(' و ') : 'أي حاجة'} — ${res.rows.length} عميل`;
+    head = ['#','الاسم','المندوب','آخر مرة سحب','من كام يوم'];
+    body = res.rows.map(r=>[r.num, escapeHtml(r.c.name), rep(r.c), r.last ? escapeHtml(r.last) : 'مسحبش أبدًا', r.since==null ? '—' : r.since]);
+  } else {
+    const names = {all:'الكل', done:'اتحصّل', none:'متحصلش', part:'جزء', wait:'ميعاده لسه', early:'حصّلوا نفس اليوم'};
+    const rows = fuCompute2().filter(r=> fu.mode==='all' || (fu.mode==='early' ? r.early>0.005 : r.kind===fu.mode));
+    const sum = k => fmt(rows.reduce((t,r)=>t+r[k],0));
+    title = 'سحبوا والتحصيل';
+    const field = fu.ftype==='any' ? 'أي حاجة' : tLabel(fu.ftype);
+    meta = `سحب يوم ${fu.d1} — التحصيل يوم ${fu.d2} — ${field} — ${names[fu.mode]} — ${rows.length} عميل`;
+    head = ['#','الاسم','المندوب','سحب','حصّل نفس اليوم','حصّل بعدها','الباقي','الحالة'];
+    body = rows.map(r=>[r.num, escapeHtml(r.c.name), rep(r.c), fmt(r.took), r.early>0.005 ? fmt(r.early) : '—', fmt(r.coll), fmt(r.rest),
+      r.kind==='done' ? 'اتحصّل' : r.kind==='none' ? 'متحصلش' : r.kind==='part' ? 'جزء' : 'ميعاده لسه']);
+    foot = `<tfoot><tr><td></td><td>الإجمالي</td><td></td><td>${sum('took')}</td><td>${sum('early')}</td><td>${sum('coll')}</td><td>${sum('rest')}</td><td></td></tr></tfoot>`;
+  }
+  if(!body.length) return toast('مفيش عملاء يتنزلوا');
+  if(fu.rep) meta += ' — ' + repSelLabel(fu.rep);
+  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+@page{size:A4 landscape; margin:10mm}
+body{margin:0; font-family:"Segoe UI",Tahoma,Arial,sans-serif; font-size:12px}
+h1{font-size:19px; margin:0 0 4px}
+.meta{margin-bottom:10px}
+table{width:100%; border-collapse:collapse}
+th,td{border:1px solid #ccc; padding:4px 6px; text-align:center}
+thead{display:table-header-group}
+tfoot{display:table-row-group; font-weight:700}
+tr{page-break-inside:avoid}
+${window.PDF_SOFT_CSS_Z}
+</style></head><body><h1>${escapeHtml(title)}</h1><div class="meta">${escapeHtml(meta)}</div>
+<table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody>${foot}</table></body></html>`;
+  const win = window.open('', '_blank');
+  if(!win) return toast('المتصفح منع فتح النافذة — اسمح بالنوافذ المنبثقة وجرب تاني');
+  win.document.open(); win.document.write(html); win.document.close();
+  setTimeout(()=>{ try{ win.focus(); win.print(); }catch(_){} }, 500);
+}
 function renderFollow(main){
   if(!state.user || state.user.role!=='admin') return;
   if(!fu.to){ fu.to = state.day; fu.from = shiftDate(state.day, -6); fu.d1 = shiftDate(state.day, -1); fu.d2 = state.day; }
@@ -3090,12 +3133,14 @@ function renderFollow(main){
     </div>
     ${fu.view==='1' || fu.view==='2' ? `
     <button type="button" class="btn sm" id="fuBack" style="margin-bottom:12px">→ رجوع</button>
+    <button type="button" class="btn primary sm" id="fuPdfBtn" style="margin-bottom:12px; margin-inline-start:8px">تنزيل PDF</button>
     <div class="card pad" id="fuP${fu.view}"></div>` : `
     <div style="display:flex; flex-wrap:wrap; gap:18px; justify-content:center; align-items:center; min-height:50vh">
       <button type="button" class="btn primary" data-fuv="1" style="width:min(100%,300px); min-height:130px; justify-content:center; font-size:20px">ناس مش بتسحب مننا</button>
       <button type="button" class="btn primary" data-fuv="2" style="width:min(100%,300px); min-height:130px; justify-content:center; font-size:20px">سحبوا والتحصيل</button>
     </div>`}`;
   $$('[data-fuv]', main).forEach(b=> b.onclick = ()=>{ fu.view = b.dataset.fuv; renderFollow(main); });
+  const pdfBtn = $('#fuPdfBtn', main); if(pdfBtn) pdfBtn.onclick = fuPdf;
   const back = $('#fuBack', main); if(back) back.onclick = ()=>{ fu.view = ''; renderFollow(main); };
   $('#fuRep').onchange = e=>{ fu.rep = e.target.value; fuPaint(); };
   $('#fuReload').onclick = ()=>fuLoad(true);
