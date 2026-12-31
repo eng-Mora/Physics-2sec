@@ -10065,7 +10065,7 @@ window.render = function(){
     const title = `${list.length} تحت ${pct}% من ${W.cfg.base==='all' ? 'أي أساس من التلاتة' : BASES[W.cfg.base]}`;
     const head = [['#','num'],['الاسم','nm'],['المندوب','rep'],['اتحصل منه','coll'],['المديونية اللي عليه','owed']];
     keys.forEach(k=>head.push([BASES[k],'b-'+k], ['نسبة التحصيل','b-'+k], ['ناقص','b-'+k]));
-    const ratio = f=>({v:pc(f.ratio), c:f.ratio<pct/2 ? 'low' : 'mid'});
+    const ratio = f=>({v:pc(f.ratio), c:f.ratio<=20 ? 'r1' : f.ratio<40 ? 'r2' : f.ratio<60 ? 'r3' : f.ratio<80 ? 'r4' : 'r5'});
     const rows = list.map(x=>{
       const r = [x.num, escapeHtml(x.name), escapeHtml(x.rep||'—'), fmt(x.coll), fmt(x.owed)];
       keys.forEach(k=>{ const f = x.fails.find(v=>v.k===k); r.push(...(f ? [fmt(f.base), ratio(f), {v:fmt(f.need), c:'need'}] : ['—','—','—'])); });
@@ -10096,8 +10096,11 @@ h1{color:#9b2c2c; border-bottom-color:#e8a0a0}
 .dw-table th.b-drawn{background:#8a6d10} .dw-table td.b-drawn{background:#fef6d8}
 .dw-table th.b-aagel{background:#6b4c9a} .dw-table td.b-aagel{background:#efe8f8}
 .dw-table th.b-newDebt{background:#2f5f93} .dw-table td.b-newDebt{background:#e6f1fb}
-.dw-table td.mid{background:#ffd9a8; color:#7a3f00; font-weight:800}
-.dw-table td.low{background:#f6b9b4; color:#8c1d18; font-weight:800}
+.dw-table td.r1{background:#c62828; color:#fff; font-weight:800}
+.dw-table td.r2{background:#ef6c00; color:#fff; font-weight:800}
+.dw-table td.r3{background:#ffd54f; color:#3d2e00; font-weight:800}
+.dw-table td.r4{background:#9ccc65; color:#1b3a05; font-weight:800}
+.dw-table td.r5{background:#2e7d32; color:#fff; font-weight:800}
 .dw-table td.need{color:#b3261e; font-weight:800}
 </style></head><body><h1>التحذيرات — يوم ${state.day}</h1><div>${escapeHtml(rp.title+rep)}</div><div>${escapeHtml(rp.note)}</div>${rp.table}</body></html>`;
     const win = window.open('', '_blank');
