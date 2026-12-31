@@ -5600,11 +5600,11 @@ async function upUndo(logId){
 /* ================= تصدير تحصيلات المناديب (Excel / PDF) ================= */
 let EXP_COLS = [['fawry','فوري'],['aman','امان'],['masary','مصاري'],['mumkin','ممكن'],['cash','كاش'],
   ['drawn','إجمالي المسحوبات'],['collection','التحصيل'],['debtYesterday','آجل أمس'],['newDebt','المديونية الجديدة']];
-const expState = {repId:'', date:'', hideEmpty:true, debtOnly:true, oneSheet:true, routeSort:true, busy:false};
+const expState = {repId:'', date:'', hideEmpty:true, pdfScope:'debt', oneSheet:true, routeSort:true, busy:false};
 
 function openRepExport(repId){
   if(!state.db) return toast('مش متصل بقاعدة البيانات');
-  Object.assign(expState, {repId:repSelValid(repId), date:state.day, hideEmpty:true, debtOnly:true, oneSheet:true, routeSort:true, busy:false});
+  Object.assign(expState, {repId:repSelValid(repId), date:state.day, hideEmpty:true, pdfScope:'debt', oneSheet:true, routeSort:true, busy:false});
   const exSel = new Set(repSelIds(expState.repId));
   const exRows = [...Object.entries(state.reps).filter(([id,r])=>r).sort((a,b)=>a[1].name.localeCompare(b[1].name,'ar')), ['__none__',{name:'بدون مندوب'}]];
   const exChecks = exRows.map(([id,r])=>`<label class="ex-chip ${exSel.has(id)?'on':''}"><input type="checkbox" data-exr="${id}" ${exSel.has(id)?'checked':''}><span class="ex-dot" style="background:${r.color||'#9aa5a0'}"></span><span class="ex-nm">${escapeHtml(r.name)}</span><span class="ex-ck">✓</span></label>`).join('');
@@ -5634,6 +5634,8 @@ function openRepExport(repId){
         <div class="ex-sub">الـ PDF يطلع فيه مين؟</div>
         <div class="ex-seg">
           <label><input type="radio" name="exPdfScope" value="debt" checked><span>اللي عليهم فلوس بس</span></label>
+          <label><input type="radio" name="exPdfScope" value="credit"><span>اللي ليهم فلوس بس</span></label>
+          <label><input type="radio" name="exPdfScope" value="both"><span>اللي ليهم واللي عليهم</span></label>
           <label><input type="radio" name="exPdfScope" value="all"><span>كل الناس</span></label>
         </div>
       </section>
@@ -5661,13 +5663,21 @@ function openRepExport(repId){
     $('#exDate').onchange = e=>{ if(e.target.value) expState.date = e.target.value; };
     $('#exHide').onchange = e=>{ expState.hideEmpty = e.target.checked; };
     $('#exRoute').onchange = e=>{ expState.routeSort = e.target.checked; };
-    $$('input[name="exPdfScope"]').forEach(r=>r.onchange = ()=>{ expState.debtOnly = r.value==='debt' && r.checked; });
+    $$('input[name="exPdfScope"]').forEach(r=>r.onchange = ()=>{ if(r.checked) expState.pdfScope = r.value; });
     $('#exXlsx').onclick = expDoXlsx;
     $('#exPdf').onclick = expDoPdf;
   });
 }
 
-async function expGather(debtOnly){
+/* نطاق الـPDF: المديونية الجديدة موجبة = عليه، سالبة = ليه */
+const EXP_SCOPES = {
+  debt:  {keep:v=>v>0,   label:'عليهم فلوس',     empty:'مفيش حد عليه فلوس'},
+  credit:{keep:v=>v<0,   label:'ليهم فلوس',      empty:'مفيش حد ليه فلوس'},
+  both:  {keep:v=>v!==0, label:'ليهم أو عليهم',  empty:'مفيش حد ليه أو عليه فلوس'}
+};
+
+async function expGather(pdfScope){
+  const scope = EXP_SCOPES[pdfScope];
   const e = expState, date = e.date;
   const day = (await state.db.ref('days/'+date).once('value')).val() || {};
   const nums = clientNumbers(), byRep = {}, allBy = {};
@@ -5679,10 +5689,10 @@ async function expGather(debtOnly){
     const hasData = !!(v.drawn || v.collection || v.debtYesterday);
     if(!hasData && (e.hideEmpty || c.active===false)) return;
     const k = (c.rep && state.reps[c.rep]) ? c.rep : '__none__';
-    // الإجماليات الكاملة (كل العملاء) — زي اللي ظاهر في الشاشة — بتتحسب قبل فلتر "اللي عليهم فلوس بس"
+    // الإجماليات الكاملة (كل العملاء) — زي اللي ظاهر في الشاشة — بتتحسب قبل فلتر ليهم/عليهم
     const a = (allBy[k] = allBy[k] || {cnt:0, tot:{}}); a.cnt++;
     EXP_COLS.forEach(([f])=>{ a.tot[f] = (a.tot[f]||0) + (v[f]||0); });
-    if(debtOnly && !(v.newDebt>0)) return;
+    if(scope && !scope.keep(v.newDebt)) return;
     (byRep[k] = byRep[k] || []).push({num:nums[id], name:c.name, ...v, _rk:routeRank(c)});
   });
   // خط السير: ترتيب العملاء جوه كل مندوب + تسلسل م (متسلسل بعد الإخفاء/الفلتر)
@@ -5701,7 +5711,7 @@ async function expGather(debtOnly){
   });
   const grand = {};   // الإجمالي الكلي (كل العملاء) — بيطابق الشاشة
   EXP_COLS.forEach(([f])=>{ grand[f] = upRound(groups.reduce((s,g)=>s+g.allTot[f],0)); });
-  return {date, groups, grand, route:!!e.routeSort, debtOnly:!!debtOnly, oneSheet:!!e.oneSheet, single: e.repId ? repSelLabel(e.repId) : ''};
+  return {date, groups, grand, route:!!e.routeSort, scope:scope ? pdfScope : '', oneSheet:!!e.oneSheet, single: e.repId ? repSelLabel(e.repId) : ''};
 }
 
 function expFileBase(data){
@@ -5790,23 +5800,36 @@ function expBuildHtml(data){
   const colPal = PDF_COLS.map(([f],i)=>EXP_PAL[f] || EXP_PAL_EXTRA[i % EXP_PAL_EXTRA.length]);
   const colCss = colPal.map((p,i)=>`th.c${i}{background:${p[0]}} td.c${i}{background:${p[1]}} tfoot td.c${i}{background:${p[2]}}`).join('\n');
   const n = v => v ? fmt(v) : '<span class="z">—</span>';
+  const scope = EXP_SCOPES[data.scope];
+  const ST = data.scope==='credit' || data.scope==='both';   // عمود الحالة (عليه / ليه)
+  const status = v => v>0 ? '<td class="neg">عليه</td>' : '<td class="pos">ليه</td>';
+  const split = rows => {
+    const o = rows.filter(r=>r.newDebt>0), c = rows.filter(r=>r.newDebt<0);
+    return {oN:o.length, o:upRound(o.reduce((s,r)=>s+r.newDebt,0)), cN:c.length, c:upRound(-c.reduce((s,r)=>s+r.newDebt,0))};
+  };
+  const splitLine = g => { const t = split(g.rows); return `<div class="meta" style="margin-top:8px"><b class="neg">عليهم: ${fmt(t.o)}</b> (${t.oN} عميل) — <b class="pos">ليهم: ${fmt(t.c)}</b> (${t.cN} عميل)</div>`; };
   const table = g=>`
     <table>
-      <thead><tr>${data.route ? '<th class="num">م</th>' : ''}<th class="num">#</th><th class="nm">العميل</th>${PDF_COLS.map((c,i)=>`<th class="c${i} ${c[0]==='collection'?'hl':''}">${c[1]}</th>`).join('')}</tr></thead>
-      <tbody>${g.rows.map(r=>`<tr>${data.route ? `<td class="num">${r.seq}</td>` : ''}<td class="num">${r.num}</td><td class="nm">${escapeHtml(r.name)}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?fmt(r[f]):n(r[f])}</td>`).join('')}</tr>`).join('')}</tbody>
-      <tfoot><tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">${data.debtOnly ? 'إجمالي اللي عليهم فلوس (اللي في الجدول)' : 'الإجمالي'}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.tot[f])}</td>`).join('')}</tr>${data.debtOnly ? `<tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">إجمالي المندوب (كل العملاء — زي الشاشة)</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.allTot[f])}</td>`).join('')}</tr>` : ''}</tfoot>
-    </table>`;
+      <thead><tr>${data.route ? '<th class="num">م</th>' : ''}<th class="num">#</th><th class="nm">العميل</th>${PDF_COLS.map((c,i)=>`<th class="c${i} ${c[0]==='collection'?'hl':''}">${c[1]}</th>`).join('')}${ST ? '<th>الحالة</th>' : ''}</tr></thead>
+      <tbody>${g.rows.map(r=>`<tr>${data.route ? `<td class="num">${r.seq}</td>` : ''}<td class="num">${r.num}</td><td class="nm">${escapeHtml(r.name)}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?fmt(ST ? Math.abs(r[f]) : r[f]):n(r[f])}</td>`).join('')}${ST ? status(r.newDebt) : ''}</tr>`).join('')}</tbody>
+      <tfoot><tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">${data.scope==='both' ? 'صافي اللي في الجدول' : scope ? 'إجمالي اللي '+scope.label+' (اللي في الجدول)' : 'الإجمالي'}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(data.scope==='credit' && f==='newDebt' ? -g.tot[f] : g.tot[f])}</td>`).join('')}${ST ? '<td></td>' : ''}</tr>${scope ? `<tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">إجمالي المندوب (كل العملاء — زي الشاشة)</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.allTot[f])}</td>`).join('')}${ST ? '<td></td>' : ''}</tr>` : ''}</tfoot>
+    </table>${ST ? splitLine(g) : ''}`;
+  const allRows = data.groups.flatMap(g=>g.rows), all = split(allRows);
+  const cnt = g => !scope ? '' : data.scope==='debt' ? `<td>${g.rows.length}</td>` : (()=>{ const t = split(g.rows);
+    return (data.scope==='both' ? `<td class="neg">${t.oN} · ${fmt(t.o)}</td>` : '') + `<td class="pos">${t.cN} · ${fmt(t.c)}</td>`; })();
+  const cntHead = !scope ? '' : data.scope==='debt' ? '<th>عليهم فلوس</th>'
+    : (data.scope==='both' ? '<th>عليهم (عدد · مبلغ)</th>' : '') + '<th>ليهم (عدد · مبلغ)</th>';
   const summary = data.groups.length>1 ? `
     <section>
       <h1>ملخص التحصيل</h1><div class="meta">يوم ${escapeHtml(data.date)}</div>
-      <table class="sum"><thead><tr><th class="nm">المندوب</th><th>عدد العملاء</th>${data.debtOnly ? '<th>عليهم فلوس</th>' : ''}<th class="hl">التحصيل</th><th>المديونية الجديدة</th></tr></thead>
-      <tbody>${data.groups.map(g=>`<tr><td class="nm">${escapeHtml(g.name)}</td><td>${g.allCnt}</td>${data.debtOnly ? `<td>${g.rows.length}</td>` : ''}<td class="hl">${fmt(g.allTot.collection)}</td><td>${fmt(g.allTot.newDebt)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td class="nm">الإجمالي</td><td>${data.groups.reduce((s,g)=>s+g.allCnt,0)}</td>${data.debtOnly ? `<td>${data.groups.reduce((s,g)=>s+g.rows.length,0)}</td>` : ''}<td class="hl">${fmt(data.grand.collection)}</td><td>${fmt(data.grand.newDebt)}</td></tr></tfoot></table>
-      ${data.debtOnly ? '<div class="meta" style="margin-top:8px">الأرقام دي لكل العملاء (بتطابق شاشة اليومية)، وجداول المناديب بعدها فيها اللي عليهم فلوس بس.</div>' : ''}
+      <table class="sum"><thead><tr><th class="nm">المندوب</th><th>عدد العملاء</th>${cntHead}<th class="hl">التحصيل</th><th>المديونية الجديدة</th></tr></thead>
+      <tbody>${data.groups.map(g=>`<tr><td class="nm">${escapeHtml(g.name)}</td><td>${g.allCnt}</td>${cnt(g)}<td class="hl">${fmt(g.allTot.collection)}</td><td>${fmt(g.allTot.newDebt)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td class="nm">الإجمالي</td><td>${data.groups.reduce((s,g)=>s+g.allCnt,0)}</td>${cnt({rows:allRows})}<td class="hl">${fmt(data.grand.collection)}</td><td>${fmt(data.grand.newDebt)}</td></tr></tfoot></table>
+      ${scope ? `<div class="meta" style="margin-top:8px">التحصيل والمديونية الجديدة لكل العملاء (بتطابق شاشة اليومية)، وجداول المناديب بعدها فيها اللي ${scope.label} بس.</div>` : ''}
     </section>` : '';
   const sections = data.groups.filter(g=>g.rows.length).map(g=>`
     <section>
-      <h1>${escapeHtml(g.name)}</h1><div class="meta">تحصيل يوم ${escapeHtml(data.date)} — ${g.rows.length} عميل${data.debtOnly ? ' (عليهم فلوس) من '+g.allCnt : ''}</div>
+      <h1>${escapeHtml(g.name)}</h1><div class="meta">تحصيل يوم ${escapeHtml(data.date)} — ${g.rows.length} عميل${scope ? ' ('+scope.label+') من '+g.allCnt : ''}</div>
       ${g.note ? `<div class="rnote"><b>ملاحظات:</b> ${escapeHtml(g.note)}</div>` : ''}
       ${table(g)}
     </section>`).join('');
@@ -5860,8 +5883,8 @@ async function expDoPdf(){
   // نفتح النافذة فورًا (جوه ضغطة الزرار) عشان المتصفح ميمنعهاش، وبعدين نملاها
   const win = window.open('', '_blank');
   try{
-    const data = await expGather(e.debtOnly);
-    if(!data.groups.some(g=>g.rows.length)){ if(win) win.close(); return toast(e.debtOnly ? 'مفيش حد عليه فلوس في اليوم ده للمندوب المختار' : 'مفيش بيانات في اليوم ده للمندوب المختار'); }
+    const data = await expGather(e.pdfScope);
+    if(!data.groups.some(g=>g.rows.length)){ if(win) win.close(); return toast((EXP_SCOPES[e.pdfScope] ? EXP_SCOPES[e.pdfScope].empty : 'مفيش بيانات') + ' في اليوم ده للمندوب المختار'); }
     const html = expBuildHtml(data);
     if(win){
       win.document.open(); win.document.write(html); win.document.close();
