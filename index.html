@@ -2963,8 +2963,15 @@ function fuCompute2(){
     else kind = (early + coll) <= 0.005 ? 'none' : 'part';
     out.push({id, c, num:nums[id], took, early, coll, rest, kind, same});
   });
-  const ord = {none:0, part:1, wait:2, done:3};
-  out.sort((x,y)=> ord[x.kind]-ord[y.kind] || y.rest - x.rest || x.num - y.num);
+  /* بترتيب المناديب (بالاسم، وبدون مندوب في الآخر)، وجوه كل مندوب بترتيب خط سيره */
+  out.sort((x,y)=>{
+    const a = fuRepName(x.c), b = fuRepName(y.c);
+    if(!a !== !b) return a ? -1 : 1;
+    const byRep = a ? AR_COLLATOR.compare(a, b) || String(x.c.rep).localeCompare(String(y.c.rep)) : 0;
+    if(byRep) return byRep;
+    const i = routeRank(x.c), j = routeRank(y.c);
+    return i===j ? x.num - y.num : (i<j ? -1 : 1);
+  });
   return out;
 }
 function fuPaint1(){
