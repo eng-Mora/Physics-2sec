@@ -1403,7 +1403,7 @@ function render(){
   const ok = allowedTabs().map(t=>t.id); if(!ok.includes(state.tab)) state.tab = ok[0] || 'ledger';
   renderRail(); renderConnDot();
   const R = {ledger:renderLedger, search:renderSearch, clients:renderClients, reps:renderReps, suppliers:renderSuppliers,
-             cash:renderCash, import:renderImport, settings:renderSettings, notes:renderNotes, users:renderUsers, complete:renderComplete, alerts:renderAlerts, audit:renderAudit, olddebt:renderOldDebt, follow:renderFollow, capital:renderCapital, ai:renderAI};
+             cash:renderCash, import:renderImport, settings:renderSettings, notes:renderNotes, users:renderUsers, complete:renderComplete, alerts:renderAlerts, audit:renderAudit, olddebt:renderOldDebt, follow:renderFollow, capital:renderCapital, ai:renderAI, warnings:window.renderWarnings};
   main.classList.toggle('wide', state.tab==='ledger');
   if(R[state.tab]) R[state.tab](main);
   applyRoleUI(main);
@@ -6868,7 +6868,7 @@ async function dbtUndo(logId){
 }
 
 /* ================= الإعدادات ================= */
-const SUB_IDS = ['import','complete','alerts','notes','audit','users'];
+const SUB_IDS = ['warnings','import','complete','alerts','notes','audit','users'];
 function renderSettings(main){
   const u = state.user, admin = !!u && u.role==='admin';
   const nA = admin ? activeAlerts().length : 0;
@@ -6880,7 +6880,7 @@ function renderSettings(main){
     <div class="card pad" style="max-width:560px">
       ${admin ? `<div class="sp-title">الصفحات</div>
       <div class="tile-grid" ${grid}>
-        ${go('import','⬆','استيراد')}${go('complete','📋','استكمال')}${go('alerts','🔔','الإشعارات', nA?` <span class="badge-count tnum">${nA}</span>`:'')}${go('notes','📝','الملحوظات')}${go('audit','🕘','السجل')}${go('users','👥','المستخدمين')}<button class="tile" id="stAi"><i>🤖</i><span>أبو صلاح</span></button>
+        ${go('import','⬆','استيراد')}${go('complete','📋','استكمال')}${go('alerts','🔔','الإشعارات', nA?` <span class="badge-count tnum">${nA}</span>`:'')}${go('notes','📝','الملحوظات')}${go('audit','🕘','السجل')}${go('users','👥','المستخدمين')}<button class="tile" id="stAi"><i>🤖</i><span>أبو صلاح</span></button>${go('warnings','⚠','التحذيرات')}
       </div><div style="height:16px"></div>` : ''}
       <div class="sp-title">الحساب والمظهر</div>
       <div class="tile-grid" ${grid}>
@@ -6948,7 +6948,7 @@ function resolveUser(){
 }
 function allowedTabs(){
   const u = state.user;
-  if(u.role==='admin') return [...TABS, {id:'capital',label:'راس المال',title:'راس المال',icon:'coins'}, {id:'olddebt',label:'فلوس قديمة',title:'ناس عليها فلوس قديمة',icon:'coins'}, {id:'follow',label:'متابعة',title:'متابعة العملاء',icon:'users'}, {id:'complete',label:'استكمال',title:'استكمال البيانات',icon:'clip'}, {id:'alerts',label:'الإشعارات',icon:'bell'}, {id:'notes',label:'الملحوظات',icon:'book'}, {id:'audit',label:'السجل',title:'سجل التعديلات',icon:'history'}, {id:'users',label:'المستخدمين',icon:'users'}];
+  if(u.role==='admin') return [...TABS, {id:'capital',label:'راس المال',title:'راس المال',icon:'coins'}, {id:'olddebt',label:'فلوس قديمة',title:'ناس عليها فلوس قديمة',icon:'coins'}, {id:'follow',label:'متابعة',title:'متابعة العملاء',icon:'users'}, {id:'complete',label:'استكمال',title:'استكمال البيانات',icon:'clip'}, {id:'alerts',label:'الإشعارات',icon:'bell'}, {id:'notes',label:'الملحوظات',icon:'book'}, {id:'audit',label:'السجل',title:'سجل التعديلات',icon:'history'}, {id:'users',label:'المستخدمين',icon:'users'}, {id:'warnings',label:'التحذيرات',icon:'bell'}];
   return TABS.filter(t=>t.id==='settings' || ((t.id==='ledger'||t.id==='search') && u.perms.tabs[t.id]));
 }
 function renderLogin(main){
@@ -9998,5 +9998,140 @@ window.render = function(){
 })();
 </script>
 
+<style id="debt-warnings-css">
+.dw-note{font-size:12.5px;color:var(--fg-dim);margin:8px 0}
+.dw-table td.bad{color:var(--danger);font-weight:700}
+</style>
+<script id="debt-warnings">
+/* ================= التحذيرات: نسبة التحصيل من حساب أمس (للأدمن) =================
+   التحصيل = تحصيل اليوم المفتوح · الأساس = سحب أمس / آجل أمس (خانة الآجل في يومية أمس) / المديونية الجديدة بتاعة أمس */
+(function(){
+  const PATH = 'config/debtWarnings';
+  const BASES = {drawn:'سحب أمس', aagel:'آجل أمس', newDebt:'المديونية الجديدة'};
+  const W = {cfg:{pct:'', base:'newDebt'}, draft:null, cfgOn:false, day:'', prev:null, off:null};
+  const isAdmin = ()=>!!(state.user && state.user.role==='admin');
+
+  function bindCfg(){
+    if(W.cfgOn || !state.db || !isAdmin()) return;
+    W.cfgOn = true;
+    const ref = state.db.ref(PATH);
+    const cb = s=>{ const v = s.val()||{}; W.cfg = {pct:v.pct||'', base:v.base||'newDebt'}; scheduleRender(); };
+    ref.on('value', cb, e=>toast('تعذر قراءة إعدادات التحذيرات: '+e.message));
+    state.listeners.push(()=>{ ref.off('value', cb); W.cfgOn = false; W.draft = null; W.cfg = {pct:'', base:'newDebt'};
+      if(W.off) W.off(); W.off = null; W.day = ''; W.prev = null; });
+  }
+  function bindPrev(){
+    const d = shiftDate(state.day, -1);
+    if(W.day===d || !state.db) return;
+    if(W.off) W.off();
+    W.day = d; W.prev = null;
+    const ref = state.db.ref('days/'+d);
+    const cb = s=>{ W.prev = s.val()||{}; if(state.tab==='warnings') scheduleRender(); };
+    ref.on('value', cb, e=>toast('تعذر قراءة يومية أمس: '+e.message));
+    W.off = ()=>ref.off('value', cb);
+  }
+
+  function compute(){
+    const pct = Number(W.cfg.pct), keys = W.cfg.base==='all' ? Object.keys(BASES) : [W.cfg.base];
+    const today = pendByRow(state.day), yest = pendByRow(W.day), nums = clientNumbers(), list = [];
+    let hasColl = false;
+    sortedClients().filter(([id,c])=>c.active!==false && matchesRep(c, state.repFilter||'')).forEach(([id,c])=>{
+      const t = Object.assign({}, (state.dayData||{})[id], today[id]);
+      const y = Object.assign({}, (W.prev||{})[id], yest[id]);
+      const coll = Number(t.collection)||0; if(coll) hasColl = true;
+      const carried = t.debtYesterday!=null ? Number(t.debtYesterday)||0 : computeNewDebt(y);
+      const owed = r2(computeNewDebt(Object.assign({}, t, {debtYesterday:carried})));
+      if(owed<=0) return;
+      const vals = {drawn:sumDrawn(y), aagel:Number(y.debtYesterday)||0, newDebt:carried};
+      const fails = keys.filter(k=>vals[k]>0 && coll < vals[k]*pct/100 - 0.005)
+        .map(k=>({k, label:BASES[k], base:r2(vals[k]), ratio:coll/vals[k]*100, need:r2(vals[k]*pct/100 - coll)}));
+      if(fails.length) list.push({id, num:nums[id], name:c.name, rep:(state.reps[c.rep]||{}).name||'', coll, owed, fails, worst:Math.min(...fails.map(f=>f.ratio))});
+    });
+    list.sort((a,b)=>a.worst-b.worst || b.owed-a.owed);
+    return {list, hasColl, pct};
+  }
+  const pc = x=>(Math.floor(x*10)/10)+'%';
+
+  function report(){
+    if(!(Number(W.cfg.pct)>0)) return {note:'اكتب النسبة ودوس حفظ عشان التحذيرات تظهر.'};
+    if(W.prev===null) return {note:'بحمّل يومية أمس…'};
+    const {list, hasColl, pct} = compute();
+    const keys = W.cfg.base==='all' ? Object.keys(BASES) : [W.cfg.base];
+    const note = !Object.keys(W.prev).length ? `مفيش بيانات ليوم ${W.day}، فسحب أمس وآجل أمس مش هيتحسبوا.`
+      : !hasColl ? 'لسه مفيش تحصيل مترصّد في اليوم ده، فالكل هيظهر 0%.'
+      : !list.length ? 'مفيش حد تحت النسبة المطلوبة.' : '';
+    const title = `${list.length} تحت ${pct}% من ${W.cfg.base==='all' ? 'أي أساس من التلاتة' : BASES[W.cfg.base]}`;
+    const head = ['#','الاسم','المندوب','اتحصل منه','المديونية اللي عليه'];
+    keys.forEach(k=>head.push(BASES[k], 'نسبة التحصيل', 'ناقص'));
+    const rows = list.map(x=>{
+      const r = [x.num, escapeHtml(x.name), escapeHtml(x.rep||'—'), fmt(x.coll), fmt(x.owed)];
+      keys.forEach(k=>{ const f = x.fails.find(v=>v.k===k); r.push(...(f ? [fmt(f.base), pc(f.ratio), fmt(f.need)] : ['—','—','—'])); });
+      return r;
+    });
+    const table = rows.length ? `<table class="dw-table"><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+    return {title, note, table};
+  }
+
+  function pdf(){
+    const rp = report();
+    if(!rp.table) return toast('مفيش تحذيرات تتنزل');
+    const rep = state.repFilter ? ' — '+repSelLabel(state.repFilter) : '';
+    const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>التحذيرات ${state.day}</title><style>
+@page{size:A4 landscape; margin:10mm}
+body{margin:0; font-family:"Segoe UI",Tahoma,Arial,sans-serif; font-size:12px}
+h1{font-size:19px; margin:0 0 4px}
+table{width:100%; border-collapse:collapse; margin-top:10px}
+th,td{border:1px solid #ccc; padding:4px 6px; text-align:center}
+thead{display:table-header-group}
+tr{page-break-inside:avoid}
+${window.PDF_SOFT_CSS_Z||''}
+</style></head><body><h1>التحذيرات — يوم ${state.day}</h1><div>${escapeHtml(rp.title+rep)}</div><div>${escapeHtml(rp.note)}</div>${rp.table}</body></html>`;
+    const win = window.open('', '_blank');
+    if(!win) return toast('المتصفح منع فتح النافذة — اسمح بالنوافذ المنبثقة وجرب تاني');
+    win.document.open(); win.document.write(html); win.document.close();
+    setTimeout(()=>{ try{ win.focus(); win.print(); }catch(_){} }, 500);
+  }
+
+  window.renderWarnings = function(main){
+    if(!isAdmin()) return;
+    bindCfg(); bindPrev();
+    const v = W.draft || W.cfg;
+    const opts = Object.entries(Object.assign({}, BASES, {all:'جميع ما سبق'}))
+      .map(([k,l])=>`<option value="${k}" ${v.base===k?'selected':''}>${l}</option>`).join('');
+    main.innerHTML = `<div class="topbar"><div><h1 class="display">التحذيرات</h1></div><button class="btn primary" id="tabPdfBtn" type="button">تنزيل PDF</button></div><div class="card pad" style="max-width:560px">
+      <div style="font-size:12.5px;color:var(--fg-dim);margin-bottom:10px">هنا هيظهر أي حد عليه مديونية وتحصيل اليوم المختار منه أقل من النسبة دي من حساب اليوم اللي قبله. سيب النسبة فاضية لو عايز توقف التحذيرات.</div>
+      <label for="dwPct" style="display:block;margin-bottom:4px">النسبة المئوية (%)</label>
+      <input id="dwPct" type="number" min="1" max="100" step="any" inputmode="decimal" placeholder="مثلاً 40" value="${escapeHtml(v.pct)}" style="width:100%;margin-bottom:10px">
+      <label for="dwBase" style="display:block;margin-bottom:4px">الحسبة على أساس</label>
+      <select id="dwBase" style="width:100%;margin-bottom:12px">${opts}</select>
+      <button class="btn primary" id="dwSave">حفظ</button></div>
+      <div class="card pad" style="margin-top:16px">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <input type="date" id="dwDay" aria-label="اليوم" value="${state.day}">
+        <select id="dwRep" aria-label="المندوب">${repFilterOptions(state.repFilter||'',true)}</select></div>
+      <div id="dwReport"></div></div>`;
+    addBackBtn(main);
+    const rp = report();
+    $('#dwReport').innerHTML = (rp.title?`<b>${rp.title}</b>`:'') + (rp.note?`<div class="dw-note">${rp.note}</div>`:'') + (rp.table?`<div class="tablewrap">${rp.table}</div>`:'');
+    $('#tabPdfBtn').onclick = pdf;
+    $('#dwDay').onchange = e=>{ if(!e.target.value) return; state.day = e.target.value; bindDay(state.day); render(); };
+    $('#dwRep').onchange = e=>{
+      if(e.target.value==='__multi__'){ openRepMultiPicker(state.repFilter, v=>{ state.repFilter = v; closeModal(); render(); }); e.target.value = state.repFilter||''; return; }
+      state.repFilter = e.target.value; render();
+    };
+    const p = $('#dwPct'), b = $('#dwBase');
+    p.oninput = b.onchange = ()=>{ W.draft = {pct:p.value, base:b.value}; };
+    $('#dwSave').onclick = ()=>{
+      if(!state.db || !state.connected) return toast('مش متصل بقاعدة البيانات');
+      const pct = p.value==='' ? 0 : Number(p.value);
+      if(p.validity.badInput || pct<0 || pct>100 || !isFinite(pct)) return toast('اكتب نسبة من 1 لـ 100');
+      state.db.ref(PATH).set({pct:pct||null, base:b.value})
+        .then(()=>{ W.draft = null; toast(pct ? 'اتحفظت: التحذير تحت '+pct+'%' : 'التحذيرات متوقفة'); })
+        .catch(e=>toast('خطأ: '+e.message));
+    };
+  }
+
+})();
+</script>
 </body>
 </html>
