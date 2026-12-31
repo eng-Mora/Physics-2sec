@@ -5801,30 +5801,30 @@ function expBuildHtml(data){
   const colCss = colPal.map((p,i)=>`th.c${i}{background:${p[0]}} td.c${i}{background:${p[1]}} tfoot td.c${i}{background:${p[2]}}`).join('\n');
   const n = v => v ? fmt(v) : '<span class="z">—</span>';
   const scope = EXP_SCOPES[data.scope];
-  const ST = data.scope==='credit' || data.scope==='both';   // عمود الحالة (عليه / ليه)
-  const status = v => v>0 ? '<td class="neg">عليه</td>' : '<td class="pos">ليه</td>';
+  // اللي ليه فلوس: بالسالب وباللون الأخضر
+  const money = v => v<0 ? `<span class="pos" dir="ltr">-${fmt(Math.abs(v))}</span>` : fmt(v);
   const split = rows => {
     const o = rows.filter(r=>r.newDebt>0), c = rows.filter(r=>r.newDebt<0);
     return {oN:o.length, o:upRound(o.reduce((s,r)=>s+r.newDebt,0)), cN:c.length, c:upRound(-c.reduce((s,r)=>s+r.newDebt,0))};
   };
-  const splitLine = g => { const t = split(g.rows); return `<div class="meta" style="margin-top:8px"><b class="neg">عليهم: ${fmt(t.o)}</b> (${t.oN} عميل) — <b class="pos">ليهم: ${fmt(t.c)}</b> (${t.cN} عميل)</div>`; };
+  const splitLine = g => { const t = split(g.rows); return `<div class="meta" style="margin-top:8px"><b class="neg">عليهم: ${fmt(t.o)}</b> (${t.oN} عميل) — <b class="pos">ليهم: <span dir="ltr">${t.c ? '-' : ''}${fmt(t.c)}</span></b> (${t.cN} عميل)</div>`; };
   const table = g=>`
     <table>
-      <thead><tr>${data.route ? '<th class="num">م</th>' : ''}<th class="num">#</th><th class="nm">العميل</th>${PDF_COLS.map((c,i)=>`<th class="c${i} ${c[0]==='collection'?'hl':''}">${c[1]}</th>`).join('')}${ST ? '<th>الحالة</th>' : ''}</tr></thead>
-      <tbody>${g.rows.map(r=>`<tr>${data.route ? `<td class="num">${r.seq}</td>` : ''}<td class="num">${r.num}</td><td class="nm">${escapeHtml(r.name)}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?fmt(ST ? Math.abs(r[f]) : r[f]):n(r[f])}</td>`).join('')}${ST ? status(r.newDebt) : ''}</tr>`).join('')}</tbody>
-      <tfoot><tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">${data.scope==='both' ? 'صافي اللي في الجدول' : scope ? 'إجمالي اللي '+scope.label+' (اللي في الجدول)' : 'الإجمالي'}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(data.scope==='credit' && f==='newDebt' ? -g.tot[f] : g.tot[f])}</td>`).join('')}${ST ? '<td></td>' : ''}</tr>${scope ? `<tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">إجمالي المندوب (كل العملاء — زي الشاشة)</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${fmt(g.allTot[f])}</td>`).join('')}${ST ? '<td></td>' : ''}</tr>` : ''}</tfoot>
-    </table>${ST ? splitLine(g) : ''}`;
+      <thead><tr>${data.route ? '<th class="num">م</th>' : ''}<th class="num">#</th><th class="nm">العميل</th>${PDF_COLS.map((c,i)=>`<th class="c${i} ${c[0]==='collection'?'hl':''}">${c[1]}</th>`).join('')}</tr></thead>
+      <tbody>${g.rows.map(r=>`<tr>${data.route ? `<td class="num">${r.seq}</td>` : ''}<td class="num">${r.num}</td><td class="nm">${escapeHtml(r.name)}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?money(r[f]):n(r[f])}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">${data.scope==='both' ? 'صافي اللي في الجدول' : scope ? 'إجمالي اللي '+scope.label+' (اللي في الجدول)' : 'الإجمالي'}</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?money(g.tot[f]):fmt(g.tot[f])}</td>`).join('')}</tr>${scope ? `<tr>${data.route ? '<td></td>' : ''}<td></td><td class="nm">إجمالي المندوب (كل العملاء — زي الشاشة)</td>${PDF_COLS.map(([f],i)=>`<td class="c${i} ${f==='collection'?'hl':''}">${f==='newDebt'?money(g.allTot[f]):fmt(g.allTot[f])}</td>`).join('')}</tr>` : ''}</tfoot>
+    </table>${data.scope==='credit' || data.scope==='both' ? splitLine(g) : ''}`;
   const allRows = data.groups.flatMap(g=>g.rows), all = split(allRows);
   const cnt = g => !scope ? '' : data.scope==='debt' ? `<td>${g.rows.length}</td>` : (()=>{ const t = split(g.rows);
-    return (data.scope==='both' ? `<td class="neg">${t.oN} · ${fmt(t.o)}</td>` : '') + `<td class="pos">${t.cN} · ${fmt(t.c)}</td>`; })();
+    return (data.scope==='both' ? `<td class="neg">${t.oN} · ${fmt(t.o)}</td>` : '') + `<td class="pos">${t.cN} · <span dir="ltr">${t.c ? '-' : ''}${fmt(t.c)}</span></td>`; })();
   const cntHead = !scope ? '' : data.scope==='debt' ? '<th>عليهم فلوس</th>'
     : (data.scope==='both' ? '<th>عليهم (عدد · مبلغ)</th>' : '') + '<th>ليهم (عدد · مبلغ)</th>';
   const summary = data.groups.length>1 ? `
     <section>
       <h1>ملخص التحصيل</h1><div class="meta">يوم ${escapeHtml(data.date)}</div>
       <table class="sum"><thead><tr><th class="nm">المندوب</th><th>عدد العملاء</th>${cntHead}<th class="hl">التحصيل</th><th>المديونية الجديدة</th></tr></thead>
-      <tbody>${data.groups.map(g=>`<tr><td class="nm">${escapeHtml(g.name)}</td><td>${g.allCnt}</td>${cnt(g)}<td class="hl">${fmt(g.allTot.collection)}</td><td>${fmt(g.allTot.newDebt)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td class="nm">الإجمالي</td><td>${data.groups.reduce((s,g)=>s+g.allCnt,0)}</td>${cnt({rows:allRows})}<td class="hl">${fmt(data.grand.collection)}</td><td>${fmt(data.grand.newDebt)}</td></tr></tfoot></table>
+      <tbody>${data.groups.map(g=>`<tr><td class="nm">${escapeHtml(g.name)}</td><td>${g.allCnt}</td>${cnt(g)}<td class="hl">${fmt(g.allTot.collection)}</td><td>${money(g.allTot.newDebt)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td class="nm">الإجمالي</td><td>${data.groups.reduce((s,g)=>s+g.allCnt,0)}</td>${cnt({rows:allRows})}<td class="hl">${fmt(data.grand.collection)}</td><td>${money(data.grand.newDebt)}</td></tr></tfoot></table>
       ${scope ? `<div class="meta" style="margin-top:8px">التحصيل والمديونية الجديدة لكل العملاء (بتطابق شاشة اليومية)، وجداول المناديب بعدها فيها اللي ${scope.label} بس.</div>` : ''}
     </section>` : '';
   const sections = data.groups.filter(g=>g.rows.length).map(g=>`
